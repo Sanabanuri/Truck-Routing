@@ -1,0 +1,17 @@
+# Render blueprint: New > Blueprint > pick this repo.
+# Free plan: no database or Redis yet; the app is stateless until Phase 2 adds accounts.
+services:
+  - type: web
+    name: lanecast
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ".onrender.com"
+      - key: SENTRY_DSN
+        sync: false

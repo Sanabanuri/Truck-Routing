@@ -1,0 +1,25 @@
+[tool.ruff]
+line-length = 120  # matches the existing code style
+target-version = "py312"
+extend-exclude = ["staticfiles", "data"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "DJ"]
+ignore = [
+    "S101",  # assert is fine in tests and for invariants
+    "S311",  # random is not used for security
+    "B905",  # zip() pairs lists of deliberately different lengths (coords, coords[1:])
+]
+
+[tool.ruff.lint.per-file-ignores]
+"routing/tests/*" = ["S"]
+"config/settings/*" = ["F405"]
+
+[tool.coverage.run]
+source = ["config", "routing"]
+omit = ["*/tests/*", "config/wsgi.py", "*/migrations/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 80

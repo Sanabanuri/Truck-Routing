@@ -1,0 +1,20 @@
+"""Test suite: no network services, deterministic, fast."""
+
+from .base import *  # noqa: F403
+from .env import env_str
+
+APP_ENV = "test"
+DEBUG = False
+SECRET_KEY = "test-only-not-secret"  # noqa: S105
+ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
+
+# CI sets DATABASE_URL to PostgreSQL; locally an in-memory SQLite database is enough.
+if not env_str("DATABASE_URL"):
+    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+CELERY_BROKER_URL = "memory://localhost/"
+CELERY_TASK_ALWAYS_EAGER = True
+CELERY_TASK_EAGER_PROPAGATES = True
+SENTRY_DSN = ""
+VALHALLA_URL = ""

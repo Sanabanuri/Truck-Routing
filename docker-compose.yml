@@ -1,0 +1,90 @@
+# Local stack: app (Django + built React), Celery worker, PostgreSQL + PostGIS, Redis.
+#   docker compose up --build                     -> http://localhost:8000
+#   docker compose --profile routing up --build   -> also self-hosted Valhalla truck routing (see docs/valhalla.md)
+# For frontend work with hot reload, run `npm run dev` in frontend/ against this backend.
+
+x-backend-env: &backend-env
+  DJANGO_SETTINGS_MODULE: config.settings.dev
+  APP_ENV: development
+  DJANGO_DEBUG: "true"
+  DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,app
+  DATABASE_URL: postgres://lanecast:${POSTGRES_PASSWORD:-lanecast}@db:5432/lanecast
+  REDIS_URL: redis://redis:6379/0
+  VALHALLA_URL: ${VALHALLA_URL:-}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_DB: lanecast
+      POSTGRES_USER: lanecast
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lanecast}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lanecast -d lanecast"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: &app-build
+      context: .
+      args:
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_APP_ENV: development
+    image: lanecast:local
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: *app-build
+    image: lanecast:local
+    command: celery -A config worker --loglevel=info --concurrency=2
+    environment: *backend-env
+    healthcheck:
+      disable: true  # the image's check calls the web server, which the worker doesn't run
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  valhalla:
+    profiles: ["routing"]
+    image: ${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla-scripted:3.9.3}
+    environment:
+      # Space-separated Geofabrik extracts. Add GCC later, e.g.
+      # https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf
+      tile_urls: ${VALHALLA_TILE_URLS:-https://download.geofabrik.de/asia/pakistan-latest.osm.pbf}
+      use_tiles_ignore_pbf: "True"
+      force_rebuild: "False"
+      build_admins: "True"
+      build_time_zones: "True"
+      serve_tiles: "True"
+    ports:
+      - "127.0.0.1:${VALHALLA_PORT:-8002}:8002"
+    volumes:
+      - ./infra/valhalla/custom_files:/custom_files
+
+volumes:
+  postgres_data:

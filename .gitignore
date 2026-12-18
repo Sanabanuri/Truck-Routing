@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+staticfiles/
+.env
+.DS_Store
+
+# Local data (SQLite, Valhalla tiles)
+backend/data/
+infra/valhalla/custom_files/*
+!infra/valhalla/custom_files/.gitkeep
+
+# Tool caches and reports
+.ruff_cache/
+.coverage
+htmlcov/

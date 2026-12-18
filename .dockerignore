@@ -1,0 +1,14 @@
+**/node_modules
+**/.venv
+**/__pycache__
+**/.ruff_cache
+**/.coverage
+**/.env
+**/.DS_Store
+frontend/dist
+backend/staticfiles
+backend/data
+infra
+docs
+.git
+.github
