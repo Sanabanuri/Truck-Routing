@@ -58,7 +58,8 @@ services:
 
   worker:
     build: *app-build
-    image: lanecast:local
+    # Same build as `app` (layers are shared); its own tag so the two parallel builds don't race on one name.
+    image: lanecast-worker:local
     command: celery -A config worker --loglevel=info --concurrency=2
     environment: *backend-env
     healthcheck:

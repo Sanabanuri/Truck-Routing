@@ -98,6 +98,14 @@ class Celery(SimpleTestCase):
     def test_tasks_run_eagerly_in_tests(self):
         self.assertEqual(ping.delay().get(timeout=5), "pong")
 
+    def test_redis_broker_transport_is_installed(self):
+        # Production uses the Redis broker. Its kombu transport has extra
+        # dependencies (celery[redis]); without them the worker dies at start.
+        from kombu import Connection
+
+        transport = Connection("redis://localhost:6379/0").transport
+        self.assertEqual(transport.driver_type, "redis")
+
 
 class ProductionHosts(SimpleTestCase):
     def test_refuses_to_start_without_allowed_hosts(self):
