@@ -17,6 +17,7 @@ class Feature(StrEnum):
     APPROVALS = "approvals"  # safety sign-off for high-risk trips
     REPORTS = "reports"  # summaries and CSV export
     AUDIT = "audit"  # reading the activity log (it is always written)
+    API = "api"  # API keys and webhooks
 
 
 class Limit(StrEnum):
@@ -44,7 +45,7 @@ class Plan:
 
 
 _STARTER = frozenset({Feature.ALERTS, Feature.DRIVER_APP})
-_BUSINESS = _STARTER | {Feature.WHATSAPP, Feature.APPROVALS, Feature.REPORTS, Feature.AUDIT}
+_BUSINESS = _STARTER | {Feature.WHATSAPP, Feature.APPROVALS, Feature.REPORTS, Feature.AUDIT, Feature.API}
 
 FREE = Plan(
     code="free",

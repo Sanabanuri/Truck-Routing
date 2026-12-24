@@ -13,5 +13,6 @@ a later decision supersedes an earlier one with a new record.
 | [0005](0005-operations.md) | Operations: activity log, safety approval, road closures, staff admin | Accepted |
 | [0006](0006-plans-and-billing.md) | Plans, usage limits and billing behind a gateway interface | Accepted |
 | [0007](0007-push-calibration-staging.md) | Browser push, staff risk calibration and a staging environment | Accepted |
+| [0008](0008-should-features.md) | Morning digest, driver reports, truck bans, PDF, API and webhooks, help | Accepted |
 
 New record: copy the structure of 0001 and use the next number.

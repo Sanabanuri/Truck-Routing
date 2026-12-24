@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { RISK, RISK_KEYS, clock, duration, km, num, weekday } from "../lib/format";
+import { RISK, RISK_KEYS, clock, duration, km, num, weekday, when } from "../lib/format";
 import { FACTORS, whyNotText } from "../lib/risk";
 import type { Recommendation, Route } from "../types";
 import { Shield } from "./Shield";
@@ -57,6 +57,7 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
   const hazards = FACTORS.filter((f) => (route.summary.hazard_km[f] ?? 0) >= 0.5);
   const stops = route.stops.length;
   const closures = route.summary.closures ?? [];
+  const bans = route.summary.time_windows ?? [];
   return (
     <button
       type="button"
@@ -148,6 +149,23 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
               {" · "}
               {c.name}
               {c.note && <span className="block text-[12px] opacity-85">{c.note}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {bans.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {bans.map((w) => (
+            <li key={w.id} className="rounded-lg bg-amber-soft px-2.5 py-1.5 text-[12.5px] leading-snug text-ink">
+              <strong className="font-semibold">{t("timeWindows.title")}</strong>
+              {" · "}
+              {w.name}
+              <span className="block text-[12px] text-ink-2">
+                {t(w.every_day ? "timeWindows.hoursDaily" : "timeWindows.hours", { hours: w.hours })}
+                {" · "}
+                {t("timeWindows.arrive", { when: when(w.at, w.tz) })}
+              </span>
+              {w.note && <span className="block text-[12px] text-ink-2">{w.note}</span>}
             </li>
           ))}
         </ul>

@@ -22,10 +22,10 @@ from rest_framework.exceptions import ValidationError
 
 from billing import services as billing
 from billing.plans import Feature
-from fleet.models import Trip
+from fleet.models import RoadReport, Trip
 from fleet.services import plan_trip
 from orgs.models import Membership, Organization
-from orgs.roles import Role
+from orgs.roles import ALERT_ROLES, Role
 from routing.providers import ProviderError
 from routing.risk import Risk
 
@@ -47,6 +47,54 @@ def due_ids() -> list[str]:
     companies = Organization.objects.filter(pk__in=due.values("organization_id")).select_related("subscription")
     watched = [org.pk for org in companies if billing.enabled(org, Feature.ALERTS)]
     return [str(pk) for pk in due.filter(organization_id__in=watched).values_list("pk", flat=True)[:MAX_PER_RUN]]
+
+
+@shared_task(name="alerts.notify_road_report")
+def notify_road_report(report_id: str) -> int:
+    """Tell the fleet team's devices that a driver reported something. Returns devices reached."""
+    report = RoadReport.objects.select_related("trip", "reported_by", "organization").filter(pk=report_id).first()
+    if report is None or not push.enabled():
+        return 0
+    team = Membership.objects.select_related("alert_preference").filter(
+        organization_id=report.organization_id, role__in=ALERT_ROLES, user__is_active=True
+    )
+    users = [m.user_id for m in team if AlertPreference.for_membership(m).push and m.user_id != report.reported_by_id]
+    reached = 0
+    for sub in PushSubscription.objects.filter(user_id__in=users):
+        lang = sub.language
+        parts = [_route(report.trip)] if report.trip else []
+        if report.note:
+            parts.append(report.note[:140])
+        if report.reported_by:
+            parts.append(report.reported_by.display_name)
+        message = {
+            "title": texts.report_title(report.kind, lang),
+            "body": " · ".join(p for p in parts if p),
+            "url": "/fleet",
+            "tag": f"report-{report.pk}",
+            "lang": lang,
+            "dir": "rtl" if lang in texts.RTL else "ltr",
+            "urgent": report.kind in ("closed", "accident", "flooding"),
+        }
+        try:
+            push.send(push.Target(sub.endpoint, sub.p256dh, sub.auth), message, urgency="high")
+            reached += 1
+        except push.Gone:
+            sub.delete()
+        except push.PushError as exc:
+            log.info("road report push to device %s failed: %s", sub.pk, exc)
+    return reached
+
+
+@shared_task(name="alerts.send_digests")
+def send_digests() -> int:
+    """Send the morning digest to every company whose digest hour it is now."""
+    from . import digest
+
+    orgs = digest.due()
+    for org in orgs:
+        digest.send(org)
+    return len(orgs)
 
 
 @shared_task(name="alerts.recheck_due_trips")

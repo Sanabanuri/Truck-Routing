@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "audit",
     "billing",
     "routing",
+    "integrations",
 ]
 
 MIDDLEWARE = [
@@ -112,6 +113,8 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_BEAT_SCHEDULE = {
     "recheck-trips": {"task": "alerts.recheck_due_trips", "schedule": 60 * 60.0},
     "purge-old-data": {"task": "billing.purge_old_data", "schedule": 24 * 60 * 60.0},
+    # Hourly: each company gets its digest in the hour DIGEST_HOUR starts in its own time zone.
+    "morning-digests": {"task": "alerts.send_digests", "schedule": 60 * 60.0},
 }
 
 # How long data that grows without end is kept, in days. Trips, vehicles and invoices are kept.
@@ -141,6 +144,10 @@ REST_FRAMEWORK = {
         "webhook": env_str("THROTTLE_WEBHOOK", "120/min"),
         "export": env_str("THROTTLE_EXPORT", "6/hour"),
         "push": env_str("THROTTLE_PUSH", "30/hour"),
+        "report": env_str("THROTTLE_REPORT", "20/hour"),
+        "report_pdf": env_str("THROTTLE_REPORT_PDF", "30/hour"),
+        "api": env_str("THROTTLE_API", "120/min"),  # per API key
+        "integrations": env_str("THROTTLE_INTEGRATIONS", "30/hour"),
     },
     "DEFAULT_PAGINATION_CLASS": "orgs.pagination.Pagination",
     "PAGE_SIZE": 25,
@@ -298,6 +305,9 @@ WHATSAPP_PHONE_NUMBER_ID = env_str("WHATSAPP_PHONE_NUMBER_ID")
 WHATSAPP_ACCESS_TOKEN = env_str("WHATSAPP_ACCESS_TOKEN")
 WHATSAPP_TEMPLATE_RISK = env_str("WHATSAPP_TEMPLATE_RISK", "lanecast_risk_alert")
 WHATSAPP_TEMPLATE_EASED = env_str("WHATSAPP_TEMPLATE_EASED", "lanecast_risk_eased")
+
+# The morning digest: local hour (in the company's region) it goes out at.
+DIGEST_HOUR = env_int("DIGEST_HOUR", 5)
 
 # Browser push notifications (alerts/push.py). Off until a VAPID key is set: `manage.py webpush_keys`
 # makes one. Keep it stable: a new key makes every browser subscribe again.

@@ -21,8 +21,8 @@ export type Perm =
   | "billing.manage";
 
 /** What a plan switches on, beyond planning trips. */
-export type Feature = "alerts" | "driver_app" | "whatsapp" | "approvals" | "reports" | "audit";
-export const FEATURES: Feature[] = ["alerts", "driver_app", "whatsapp", "approvals", "reports", "audit"];
+export type Feature = "alerts" | "driver_app" | "whatsapp" | "approvals" | "reports" | "audit" | "api";
+export const FEATURES: Feature[] = ["alerts", "driver_app", "whatsapp", "approvals", "reports", "audit", "api"];
 export type PlanCode = "free" | "starter" | "business" | "enterprise";
 export type LimitKind = "vehicles" | "members" | "trip_plans";
 export const LIMITS: LimitKind[] = ["vehicles", "trip_plans", "members"];
@@ -326,6 +326,31 @@ export const fleetApi = {
     /** A safety officer's or owner's decision on a high-risk trip. */
     decide: (orgId: string, id: string, decision: "approve" | "reject", note: string) =>
       request<Trip>(`${org(orgId)}/trips/${id}/approval`, { method: "POST", body: json({ decision, note }) }),
+    /** A driver telling the team about something on the road. */
+    report: (orgId: string, id: string, body: RoadReportInput) =>
+      request<RoadReport>(`${org(orgId)}/trips/${id}/report`, { method: "POST", body: json(body) }),
+  },
+  apiKeys: {
+    list: (orgId: string) => request<ApiKey[]>(`${org(orgId)}/api-keys`),
+    create: (orgId: string, body: { name: string; access: ApiKeyAccess }) =>
+      request<ApiKey & { key: string }>(`${org(orgId)}/api-keys`, { method: "POST", body: json(body) }),
+    revoke: (orgId: string, id: string) => request<void>(`${org(orgId)}/api-keys/${id}`, { method: "DELETE" }),
+  },
+  webhooks: {
+    list: (orgId: string) => request<Webhook[]>(`${org(orgId)}/webhooks`),
+    create: (orgId: string, body: { url: string; events: WebhookEvent[] }) =>
+      request<Webhook & { secret: string }>(`${org(orgId)}/webhooks`, { method: "POST", body: json(body) }),
+    update: (orgId: string, id: string, body: Partial<Pick<Webhook, "url" | "events" | "is_active">>) =>
+      request<Webhook>(`${org(orgId)}/webhooks/${id}`, { method: "PATCH", body: json(body) }),
+    remove: (orgId: string, id: string) => request<void>(`${org(orgId)}/webhooks/${id}`, { method: "DELETE" }),
+    rotate: (orgId: string, id: string) =>
+      request<Webhook & { secret: string }>(`${org(orgId)}/webhooks/${id}/rotate`, { method: "POST" }),
+    test: (orgId: string, id: string) =>
+      request<{ ok: boolean; status: string }>(`${org(orgId)}/webhooks/${id}/test`, { method: "POST" }),
+  },
+  roadReports: {
+    resolve: (orgId: string, id: string) =>
+      request<RoadReport>(`${org(orgId)}/road-reports/${id}/resolve`, { method: "POST" }),
   },
 
   billing: {
@@ -349,6 +374,7 @@ export const fleetApi = {
       request<ReportSummary>(`${org(orgId)}/reports/summary${query}`, { signal }),
     /** A same-origin link: the browser downloads it with the session cookie. */
     csvUrl: (orgId: string, query: string) => apiUrl(`${org(orgId)}/reports/trips.csv${query}`),
+    pdfUrl: (orgId: string, query: string) => apiUrl(`${org(orgId)}/reports/trips.pdf${query}`),
   },
 
   alerts: {
@@ -396,6 +422,8 @@ export interface AlertSettings {
   email_level: number;
   /** Notifications on the devices where this person turned them on. */
   push: boolean;
+  /** A morning email with the weather on the next 24 hours of trips. */
+  digest: boolean;
 }
 
 export interface RouteClosure {
@@ -406,6 +434,19 @@ export interface RouteClosure {
   note: string;
   km: number;
   until: string | null;
+}
+
+/** A city truck ban the route runs into: when the truck gets inside while it is in force. */
+export interface RouteTimeWindow {
+  id: string;
+  name: string;
+  km: number;
+  at: string;
+  tz: string;
+  hours: string;
+  every_day: boolean;
+  min_weight_t: number;
+  note: string;
 }
 
 export interface MapPin {
@@ -419,6 +460,60 @@ export interface MapPin {
   destination_label: string;
   watch: [number, number] | null;
   departure: string;
+}
+
+export type ApiKeyAccess = "read" | "write";
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  access: ApiKeyAccess;
+  prefix: string;
+  created_at: string;
+  created_by_name: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export type WebhookEvent = "trip.risk_changed" | "trip.started" | "trip.completed" | "road_report.created";
+export const WEBHOOK_EVENTS: WebhookEvent[] = [
+  "trip.risk_changed",
+  "trip.started",
+  "trip.completed",
+  "road_report.created",
+];
+
+export interface Webhook {
+  id: string;
+  url: string;
+  events: WebhookEvent[];
+  is_active: boolean;
+  created_at: string;
+  last_delivery_at: string | null;
+  last_status: string;
+  failures: number;
+}
+
+export type RoadReportKind = "closed" | "accident" | "flooding" | "weather" | "other";
+export const ROAD_REPORT_KINDS: RoadReportKind[] = ["closed", "accident", "flooding", "weather", "other"];
+
+export interface RoadReportInput {
+  kind: RoadReportKind;
+  note: string;
+  lat?: number;
+  lon?: number;
+}
+
+export interface RoadReport {
+  id: string;
+  kind: RoadReportKind;
+  note: string;
+  lat: number | null;
+  lon: number | null;
+  created_at: string;
+  resolved_at: string | null;
+  trip: { id: string; reference: string; origin: string; destination: string } | null;
+  reported_by: string;
 }
 
 export type SetupStep = "vehicle" | "driver" | "trip" | "team";
@@ -439,6 +534,8 @@ export interface Overview {
   next_departures: Trip[];
   approvals: Trip[];
   map: MapPin[];
+  /** What drivers reported in the last 12 hours that nobody has closed yet. */
+  road_reports: RoadReport[];
   truncated: boolean;
   /** First steps of a new company, for the getting-started checklist. */
   setup: Record<SetupStep, boolean>;

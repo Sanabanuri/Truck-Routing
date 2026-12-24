@@ -39,6 +39,7 @@ urlpatterns = [
     path("api/", include("audit.urls")),
     path("api/", include("billing.urls")),
     path("api/", include("routing.urls")),
+    path("api/", include("integrations.urls")),
     path(settings.ADMIN_URL, admin.site.urls),
     re_path(r"^(?!api/).*$", spa),
 ]

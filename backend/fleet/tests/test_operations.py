@@ -249,12 +249,31 @@ class Reports(Case):
         done = next(r for r in rows if r[1] == "Completed")
         self.assertEqual((done[0], done[8], done[11]), ("'=HYPERLINK(evil)", "Asif Khan", "High"))
 
+    def test_pdf_for_filing(self):
+        from pypdf import PdfReader
+
+        Trip.objects.filter(pk=self.trip.pk).update(origin_label="لاہور <b>Lahore</b>")
+        res = self.client.get(self.url(f"/reports/trips.pdf?{self.window()}"))
+        self.assertEqual((res.status_code, res["Content-Type"]), (200, "application/pdf"))
+        self.assertIn('filename="lanecast-trips-', res["Content-Disposition"])
+        self.assertTrue(res.content.startswith(b"%PDF"))
+        text = "".join(page.extract_text() for page in PdfReader(io.BytesIO(res.content)).pages)
+        for expected in ("Trip report", "Indus Freight", "=HYPERLINK(e", "Asif Khan", "<b>Lahore</b>", "High"):
+            self.assertIn(expected, text)
+
+    def test_pdf_caps_its_rows(self):
+        with mock.patch("fleet.report_pdf.MAX_ROWS", 1):
+            res = self.client.get(self.url(f"/reports/trips.pdf?{self.window()}"))
+        self.assertEqual(res.status_code, 200)
+
     def test_period_rules_and_permissions(self):
+        self.assertEqual(self.client.get(self.url("/reports/trips.pdf?from=2027-02-01&to=2027-01-01")).status_code, 400)
         self.assertEqual(self.client.get(self.url("/reports/summary?from=2027-02-01&to=2027-01-01")).status_code, 400)
         self.assertEqual(self.client.get(self.url("/reports/summary?from=2025-01-01&to=2027-01-01")).status_code, 400)
         self.assertEqual(self.client.get(self.url("/reports/summary?from=31-01-2027")).status_code, 400)
         self.as_user(add_member(self.org, "drv@indus.pk", Role.DRIVER))
         self.assertEqual(self.client.get(self.url("/reports/trips.csv")).status_code, 403)
+        self.assertEqual(self.client.get(self.url("/reports/trips.pdf")).status_code, 403)
 
 
 @override_settings(ADMIN_URL="admin/", ADMIN_REQUIRE_MFA=True)

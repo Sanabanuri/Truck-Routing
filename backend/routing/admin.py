@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from . import calibration, regions
-from .models import RegionCalibration, RoadClosure
+from .models import RegionCalibration, RoadClosure, TruckTimeWindow
 
 
 @admin.register(RoadClosure)
@@ -126,3 +126,17 @@ class RegionCalibrationAdmin(admin.ModelAdmin):
     def save_model(self, request, obj: RegionCalibration, form, change) -> None:
         obj.updated_by = request.user
         super().save_model(request, obj, form, change)
+
+
+@admin.register(TruckTimeWindow)
+class TruckTimeWindowAdmin(admin.ModelAdmin):
+    """City truck bans. Enter each from the city's own notification, and say which in Source."""
+
+    list_display = ["name", "starts", "ends", "days", "min_weight_t", "is_active", "updated_at"]
+    list_filter = ["is_active"]
+    search_fields = ["name", "note", "source"]
+    fieldsets = [
+        (None, {"fields": ["name", "note", "source", "is_active"]}),
+        ("Where", {"fields": [("lat", "lon", "radius_km")]}),
+        ("When", {"fields": [("starts", "ends", "timezone"), "days", "min_weight_t"]}),
+    ]

@@ -1,0 +1,1 @@
+{% autoescape off %}{% if attention %}Today's trips: {{ attention }} at High risk or worse{% else %}Today's trips: no high risk{% endif %} · {{ organization }}{% endautoescape %}

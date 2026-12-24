@@ -13,7 +13,7 @@ from orgs.validators import plain_text
 from routing.serializers import AwareDateTimeField, PointSerializer
 
 from . import approvals
-from .models import Driver, Trip, TripTemplate, Vehicle, phone_validator
+from .models import Driver, RoadReport, Trip, TripTemplate, Vehicle, phone_validator
 
 HISTORY_WINDOW = timedelta(days=366)
 
@@ -353,3 +353,34 @@ class ApprovalSerializer(serializers.Serializer):
         if attrs["decision"] == "reject" and not attrs.get("note"):
             raise serializers.ValidationError({"note": "Say why the trip isn't approved."})
         return attrs
+
+
+class RoadReportCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RoadReport
+        fields = ["kind", "note", "lat", "lon"]
+
+    def validate(self, attrs):
+        if (attrs.get("lat") is None) != (attrs.get("lon") is None):
+            raise serializers.ValidationError({"lat": "Send both lat and lon, or neither."})
+        return attrs
+
+
+class RoadReportSerializer(serializers.ModelSerializer):
+    trip = serializers.SerializerMethodField()
+    reported_by = serializers.SerializerMethodField()
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+
+    class Meta:
+        model = RoadReport
+        fields = ["id", "kind", "kind_label", "note", "lat", "lon", "created_at", "resolved_at", "trip", "reported_by"]
+        read_only_fields = fields
+
+    def get_trip(self, obj: RoadReport) -> dict | None:
+        t = obj.trip
+        if t is None:
+            return None
+        return {"id": str(t.id), "reference": t.reference, "origin": t.origin_label, "destination": t.destination_label}
+
+    def get_reported_by(self, obj: RoadReport) -> str:
+        return obj.reported_by.display_name if obj.reported_by else ""

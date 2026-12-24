@@ -27,6 +27,7 @@ const OverviewPage = lazy(() => import("./pages/fleet/OverviewPage").then((m) =>
 const ActivityPage = lazy(() => import("./pages/fleet/ActivityPage").then((m) => ({ default: m.ActivityPage })));
 const ReportsPage = lazy(() => import("./pages/fleet/ReportsPage").then((m) => ({ default: m.ReportsPage })));
 const BillingPage = lazy(() => import("./pages/fleet/BillingPage").then((m) => ({ default: m.BillingPage })));
+const HelpPage = lazy(() => import("./pages/help/HelpPage").then((m) => ({ default: m.HelpPage })));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage").then((m) => ({ default: m.NotFoundPage })));
 
 const PAGES: Record<string, () => ReactNode> = {
@@ -51,6 +52,7 @@ const PAGES: Record<string, () => ReactNode> = {
   "/fleet/settings": () => <SettingsPage />,
   "/fleet/alerts": () => <AlertsPage />,
   "/driver": () => <DriverPage />,
+  "/help": () => <HelpPage />,
 };
 
 function Redirect({ to }: { to: string }) {

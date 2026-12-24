@@ -63,7 +63,9 @@ jobs:
           BILLING_BANK_DETAILS: "CI Bank · IBAN PK00 CI00 0000 0000 0000 0000"
         run: python manage.py check --deploy --fail-level WARNING
       - name: Known vulnerabilities in dependencies
-        run: pip-audit -r requirements.txt --progress-spinner off
+        # GHSA-rr9w-vmjp-9cg9 (Pillow ImageMath INT32_MIN / -1): Pillow is only reportlab's dependency;
+        # we never open uploaded images or call ImageMath. No fixed release yet; drop this once there is.
+        run: pip-audit -r requirements.txt --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Missing migrations
         run: python manage.py makemigrations --check --dry-run
       - name: Tests with coverage

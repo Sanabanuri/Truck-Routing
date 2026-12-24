@@ -9,6 +9,7 @@ import { AccountMenu, Brand } from "../components/Chrome";
 import { Notice } from "../components/kit";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { PushControl } from "../components/PushControl";
+import { RoadReportPanel } from "../components/RoadReport";
 import { Lane, Spinner } from "../components/ui";
 import { levelKey, watchText } from "../lib/alerts";
 import { type Trip, fleetApi } from "../lib/fleet";
@@ -171,6 +172,7 @@ function TripCard({ trip, busy, onStep }: { trip: Trip; busy: boolean; onStep: (
           >
             {t("driverApp.map")}
           </Link>
+          {started && active && <RoadReportPanel orgId={active.organization.id} trip={trip} />}
         </div>
       </div>
     </li>

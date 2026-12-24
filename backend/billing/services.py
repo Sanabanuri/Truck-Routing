@@ -70,6 +70,7 @@ FEATURE_NAMES = {
     Feature.APPROVALS: "Safety approval",
     Feature.REPORTS: "Reports",
     Feature.AUDIT: "The activity log",
+    Feature.API: "The API and webhooks",
 }
 
 

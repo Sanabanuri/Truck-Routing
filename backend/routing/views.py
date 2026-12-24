@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from . import calibration, closures, heatmap, planner, regions
+from . import calibration, closures, heatmap, planner, regions, time_windows
 from .providers import ProviderError, geocode, registry
 from .serializers import HeatmapSerializer, LocationQuerySerializer, PlanSerializer
 
@@ -120,6 +120,7 @@ def plan_view(request):
         profile=_region(d.get("region"), origin),
         rest_stops=d["rest_stops"],
         closures=closures.for_trip(origin, (d["destination"]["lon"], d["destination"]["lat"]), d["departure"]),
+        time_windows=time_windows.for_trip(origin, (d["destination"]["lon"], d["destination"]["lat"])),
     )
     try:
         return Response(planner.plan(req))

@@ -1,0 +1,17 @@
+{% autoescape off %}Good morning {{ name }},
+
+The weather on {{ organization }}'s trips for the next 24 hours, checked at {{ checked_at }}:
+{% for t in trips %}
+{{ t.level }}  {{ t.route }}{% if t.reference %} ({{ t.reference }}){% endif %}
+    {{ t.when }}{% if t.where %} · worst at {{ t.where }}{% endif %}{% if t.hazards %} · {{ t.hazards }}{% endif %}{% if t.closures %}
+    Road closed on the route: {{ t.closures }}{% endif %}
+{% endfor %}{% if unchecked %}
+Not checked yet: {{ unchecked }} trip(s). Plan them to see their weather.
+{% endif %}
+See everything on the overview:
+{{ link }}
+
+You get this each morning because you are on the {{ organization }} fleet team. Turn it off under Fleet → Settings → Your alerts.
+
+— Lanecast
+{% endautoescape %}

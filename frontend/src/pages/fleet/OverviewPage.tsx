@@ -1,11 +1,20 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Notice, PageHeader, SkeletonRows } from "../../components/kit";
+import { Badge, Button, Notice, PageHeader, SkeletonRows } from "../../components/kit";
 import { Lane, Swatch } from "../../components/ui";
 import { api } from "../../lib/api";
 import { levelKey, watchText } from "../../lib/alerts";
-import { type MapPin, type Overview, type Perm, SETUP_STEPS, type SetupStep, type Trip, fleetApi } from "../../lib/fleet";
-import { BROWSER_TZ, RISK, RISK_KEYS, UNKNOWN_COLOR, dayLabel, clock, shortPlace } from "../../lib/format";
+import {
+  type MapPin,
+  type Overview,
+  type Perm,
+  type RoadReport,
+  SETUP_STEPS,
+  type SetupStep,
+  type Trip,
+  fleetApi,
+} from "../../lib/fleet";
+import { BROWSER_TZ, RISK, RISK_KEYS, UNKNOWN_COLOR, ago, dayLabel, clock, shortPlace } from "../../lib/format";
 import { Link } from "../../lib/Link";
 import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/useSession";
@@ -185,6 +194,97 @@ function TripLine({ trip, detail }: { trip: Trip; detail?: "risk" | "time" }) {
   );
 }
 
+/** Reports with a position, drawn on the map like closures: red if the road is shut, amber otherwise. */
+function reportPins(reports: RoadReport[], label: (r: RoadReport) => string): MapClosure[] {
+  return reports
+    .filter((r) => r.lat !== null && r.lon !== null)
+    .map((r) => ({
+      id: `report-${r.id}`,
+      kind: r.kind === "closed" ? "closed" : "incident",
+      name: label(r),
+      road: "",
+      note: r.note,
+      until: null,
+      lat: r.lat as number,
+      lon: r.lon as number,
+      radius_km: 2,
+      starts_at: r.created_at,
+    }));
+}
+
+function RoadReports({ reports, onResolved }: { reports: RoadReport[]; onResolved: () => void }) {
+  const { t } = useTranslation();
+  const { active, can } = useSession();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const canResolve = can("trips.manage");
+
+  const resolve = async (id: string) => {
+    if (!active) return;
+    setBusy(id);
+    setError(null);
+    try {
+      await fleetApi.roadReports.resolve(active.organization.id, id);
+      onResolved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-line bg-card shadow-card">
+      <header className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-3">
+        <h2 className="text-[15px] font-semibold">{t("roadReport.overviewTitle")}</h2>
+        <span className="text-[12.5px] text-muted">{t("roadReport.overviewHint")}</span>
+      </header>
+      {error && (
+        <div className="px-4 pt-3">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
+      <ul className="[&>li+li]:border-t [&>li+li]:border-line">
+        {reports.map((r) => (
+          <li key={r.id} className="flex items-start gap-3 px-4 py-3">
+            <span
+              aria-hidden
+              className={`mt-1.5 inline-block size-2.5 shrink-0 rounded-full border-2 ${
+                r.kind === "closed" ? "border-[#c9302c]" : "border-[#f0a020]"
+              }`}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-medium">
+                {t(`roadReport.kind.${r.kind}`)}
+                {r.trip && (
+                  <span className="font-normal text-ink-2">
+                    {" · "}
+                    {r.trip.reference ? (
+                      <bdi>{r.trip.reference}</bdi>
+                    ) : (
+                      <Lane from={shortPlace(r.trip.origin)} to={shortPlace(r.trip.destination)} />
+                    )}
+                  </span>
+                )}
+              </p>
+              {r.note && <p className="mt-0.5 text-[13.5px] text-ink-2">“{r.note}”</p>}
+              <p className="mt-0.5 text-[12.5px] text-muted">
+                {r.reported_by ? t("roadReport.byWhen", { who: r.reported_by, when: ago(r.created_at) }) : ago(r.created_at)}
+                {r.lat === null && ` · ${t("roadReport.noPosition")}`}
+              </p>
+            </div>
+            {canResolve && (
+              <Button size="sm" busy={busy === r.id} onClick={() => resolve(r.id)}>
+                {t("roadReport.resolve")}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function ListCard({
   title,
   trips,
@@ -243,6 +343,10 @@ export function OverviewPage() {
   }, []);
 
   const data = overview.data;
+  const mapClosures = useMemo(
+    () => [...closures, ...reportPins(data?.road_reports ?? [], (r) => t(`roadReport.kind.${r.kind}`))],
+    [closures, data, t],
+  );
   const openPin = (pin: MapPin) => navigate(tripHref(pin.reference, pin.origin_label));
   const canApprove = can("trips.approve");
 
@@ -287,7 +391,7 @@ export function OverviewPage() {
             </div>
             <div className="h-[340px] border-t border-line bg-sand md:h-[400px]">
               <Suspense fallback={null}>
-                <FleetMap pins={data.map} closures={closures} onOpen={openPin} />
+                <FleetMap pins={data.map} closures={mapClosures} onOpen={openPin} />
               </Suspense>
             </div>
             <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line px-4 py-2.5 text-[12px] text-muted">
@@ -301,6 +405,8 @@ export function OverviewPage() {
               {data.truncated && <span>{t("overview.truncated")}</span>}
             </p>
           </section>
+
+          {data.road_reports.length > 0 && <RoadReports reports={data.road_reports} onResolved={reload} />}
 
           {canApprove && data.approvals.length > 0 && (
             <ListCard

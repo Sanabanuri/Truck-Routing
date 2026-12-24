@@ -1,7 +1,7 @@
 /**
  * The fleet at a glance: one dot per active trip, placed where the worst weather ahead
  * of it is (or at its origin before it has been checked), coloured by that risk, with a
- * faint line to its destination. Road closures in force are red rings.
+ * faint line to its destination. Road closures in force, and drivers' reports, are rings: red when the road is shut.
  */
 import maplibregl, { type GeoJSONSource } from "maplibre-gl";
 // See MapView: the plugin shapes Arabic and Urdu labels; it loads only when needed.
@@ -153,6 +153,24 @@ export function FleetMap({
           )}</div></div>`,
         )
         .addTo(map);
+    });
+    map.on("mouseenter", "closures", (e) => {
+      const id = e.features?.[0]?.properties?.id;
+      const c = data.current.closures.find((x) => x.id === id);
+      if (!c) return;
+      map.getCanvas().style.cursor = "default";
+      popup
+        .setLngLat([c.lon, c.lat])
+        .setHTML(
+          `<div class="text-[12.5px] leading-snug"><strong class="font-semibold">${esc(c.name)}</strong>${
+            c.note ? `<div class="text-muted">${esc(c.note)}</div>` : ""
+          }</div>`,
+        )
+        .addTo(map);
+    });
+    map.on("mouseleave", "closures", () => {
+      map.getCanvas().style.cursor = "";
+      popup.remove();
     });
     map.on("mouseleave", "dots", () => {
       map.getCanvas().style.cursor = "";

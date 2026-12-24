@@ -185,3 +185,46 @@ class Trip(TenantModel, RoutePoints):
 
     def __str__(self) -> str:
         return f"{self.origin_label} → {self.destination_label} @ {self.departure:%Y-%m-%d %H:%M}"
+
+
+class RoadReport(TenantModel):
+    """Something a driver saw on the road that the forecast can't know: a closure, a crash, water.
+
+    It stays inside the company: the fleet team sees it on the overview and gets a
+    notification. It does not change routing; staff can publish it as a road closure
+    for everyone from the admin once it's confirmed.
+    """
+
+    class Kind(models.TextChoices):
+        CLOSED = "closed", "Road closed"
+        ACCIDENT = "accident", "Accident"
+        FLOODING = "flooding", "Flooding"
+        WEATHER = "weather", "Worse weather than forecast"
+        OTHER = "other", "Other"
+
+    LIFETIME_HOURS = 12  # an unresolved report drops off the overview after this
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey(Trip, null=True, on_delete=models.SET_NULL, related_name="road_reports")
+    reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    note = models.CharField(max_length=300, blank=True, validators=[plain_text])
+    # Where the driver was, from the phone. Empty when the phone didn't give a position.
+    lat = models.FloatField(null=True, blank=True, validators=[MinValueValidator(-90), MaxValueValidator(90)])
+    lon = models.FloatField(null=True, blank=True, validators=[MinValueValidator(-180), MaxValueValidator(180)])
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["organization", "resolved_at", "-created_at"], name="fleet_report_open")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(lat__isnull=True, lon__isnull=True) | models.Q(lat__isnull=False, lon__isnull=False),
+                name="fleet_report_position_whole",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} ({self.created_at:%Y-%m-%d %H:%M})"

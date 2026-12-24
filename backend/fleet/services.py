@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
-from routing import calibration, closures, planner, regions
+from routing import calibration, closures, planner, regions, time_windows
 from routing.risk import Risk
 from routing.serializers import MAX_DAYS_AHEAD
 
@@ -84,6 +84,7 @@ def summarize(plan: dict, now: datetime | None = None) -> dict:
             "km_by_level": route["summary"]["km_by_level"],
             "truck_aware": route["truck_aware"],
             "closures": route["summary"].get("closures", []),
+            "time_windows": route["summary"].get("time_windows", []),
         }
     out["best_departure"] = (
         {"departure": best["departure"], "improves_on_now": best["improves_on_now"]} if best else None
@@ -116,6 +117,7 @@ def request_for(trip: Trip) -> planner.TripRequest:
         profile=calibration.resolve(regions.get(trip.region) if trip.region else regions.detect(origin)),
         rest_stops=trip.rest_stops,
         closures=closures.for_trip(origin, (trip.destination_lon, trip.destination_lat), trip.departure),
+        time_windows=time_windows.for_trip(origin, (trip.destination_lon, trip.destination_lat)),
     )
 
 

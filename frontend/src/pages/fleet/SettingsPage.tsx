@@ -11,6 +11,7 @@ import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/useSession";
 import type { RegionCode } from "../../types";
 import { FleetLayout } from "./FleetLayout";
+import { Integrations } from "./Integrations";
 
 function OrgForm() {
   const { t } = useTranslation();
@@ -260,6 +261,12 @@ function AlertSettingsForm() {
               </option>
             ))}
           </SelectField>
+          <div className="sm:col-span-2">
+            <Toggle checked={value.digest} onChange={(digest) => save({ ...value, digest })}>
+              {t("settings.alertsDigest")}
+            </Toggle>
+            <p className="mt-1 ps-10 text-[13px] text-muted">{t("settings.alertsDigestHint")}</p>
+          </div>
         </div>
       )}
       <div className="mt-5 border-t border-line pt-5">
@@ -286,6 +293,7 @@ export function SettingsPage() {
         <div className="flex flex-col gap-5">
           <OrgForm key={active.organization.id} />
           <AlertSettingsForm key={`a-${active.organization.id}`} />
+          <Integrations key={`i-${active.organization.id}`} />
           <DataExport key={`e-${active.organization.id}`} />
           <DangerZone key={`d-${active.organization.id}`} />
         </div>

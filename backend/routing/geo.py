@@ -154,3 +154,16 @@ def nearest_on_line(p: Coord, coords: Sequence[Coord], cum_km: Sequence[float]) 
     if len(coords) == 1:
         best_d = math.hypot((coords[0][0] - p[0]) * kx, (coords[0][1] - p[1]) * KM_PER_DEG_LAT)
     return best_d, best_km
+
+
+def inside(
+    coords: Sequence[Coord], cum_km: Sequence[float], centre: Coord, radius_km: float
+) -> tuple[float, float] | None:
+    """The km where a line first comes within `radius_km` of a point, and the km it last is; None if never."""
+    kx = KM_PER_DEG_LAT * math.cos(math.radians(centre[1]))
+    first = last = None
+    for (lon, lat), k in zip(coords, cum_km):
+        if math.hypot((lon - centre[0]) * kx, (lat - centre[1]) * KM_PER_DEG_LAT) <= radius_km:
+            first = k if first is None else first
+            last = k
+    return None if first is None else (first, last)

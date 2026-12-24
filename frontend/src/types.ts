@@ -1,4 +1,4 @@
-import type { RouteClosure } from "./lib/fleet";
+import type { RouteClosure, RouteTimeWindow } from "./lib/fleet";
 export type LngLat = [number, number];
 
 export interface Place {
@@ -69,6 +69,8 @@ export interface RouteSummary {
   closures?: RouteClosure[];
   /** The route passes a road closure: ranked last whatever the weather. */
   closed?: boolean;
+  /** City truck bans in force while the truck is inside the city. */
+  time_windows?: RouteTimeWindow[];
 }
 
 export interface Route {

@@ -97,6 +97,13 @@ def evaluate(trip: Trip, previous: dict | None) -> Alert | None:
 
         alert_id = str(alert.pk)
         transaction.on_commit(lambda: deliver_alert.delay(alert_id))
+        from integrations import events
+
+        events.emit(
+            trip.organization_id,
+            "trip.risk_changed",
+            {"trip": events.trip_data(trip), "from": Risk(old).name.lower(), "to": Risk(new).name.lower()},
+        )
     log.info("alert %s on trip %s: %s %s→%s", alert.pk, trip.pk, kind, old, new)
     return alert
 

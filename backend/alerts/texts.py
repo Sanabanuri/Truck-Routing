@@ -69,3 +69,33 @@ RTL = {"ur", "ar"}
 def push_title(rose: bool, value: int, lang: str = "en") -> str:
     words = PUSH_ROSE if rose else PUSH_EASED
     return words.get(lang, words["en"]).format(level=level(value, lang))
+
+
+# The morning digest as a notification: how many trips need attention today.
+DIGEST_ATTENTION = {
+    "en": "Today's trips: {n} need attention",
+    "ur": "آج کے سفر: {n} پر توجہ دیں",
+    "ar": "رحلات اليوم: {n} تحتاج انتباهًا",
+}
+DIGEST_CLEAR = {
+    "en": "Today's trips: no high risk",
+    "ur": "آج کے سفر: کوئی بڑا خطرہ نہیں",
+    "ar": "رحلات اليوم: لا خطر مرتفع",
+}
+DIGEST_CHECKED = {"en": "{n} trips checked", "ur": "{n} سفر چیک ہوئے", "ar": "تم فحص {n} رحلات"}
+
+
+# A driver's road report, as a notification for the fleet team.
+REPORT_KIND = {
+    "closed": {"en": "Road closed", "ur": "سڑک بند", "ar": "طريق مغلق"},
+    "accident": {"en": "Accident", "ur": "حادثہ", "ar": "حادث"},
+    "flooding": {"en": "Flooding", "ur": "سیلابی پانی", "ar": "فيضان"},
+    "weather": {"en": "Worse weather than forecast", "ur": "موسم پیش گوئی سے خراب", "ar": "طقس أسوأ من المتوقع"},
+    "other": {"en": "Problem on the road", "ur": "راستے میں مسئلہ", "ar": "مشكلة على الطريق"},
+}
+REPORT_TITLE = {"en": "Driver report: {kind}", "ur": "ڈرائیور کی اطلاع: {kind}", "ar": "بلاغ من السائق: {kind}"}
+
+
+def report_title(kind: str, lang: str) -> str:
+    label = REPORT_KIND.get(kind, REPORT_KIND["other"])
+    return REPORT_TITLE.get(lang, REPORT_TITLE["en"]).format(kind=label.get(lang, label["en"]))

@@ -195,6 +195,9 @@ export function AccountMenu() {
             <Link role="menuitem" to="/account" className={item} onClick={() => setOpen(false)}>
               {t("nav.account")}
             </Link>
+            <Link role="menuitem" to="/help" className={item} onClick={() => setOpen(false)}>
+              {t("nav.help")}
+            </Link>
           </div>
           <div className="border-t border-line pt-1">
             <button role="menuitem" type="button" className={`${item} text-danger`} disabled={busy} onClick={signOut}>

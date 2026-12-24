@@ -13,13 +13,14 @@ from datetime import datetime, timedelta
 from . import eta
 from .closures import Closure
 from .eta import RestPolicy
-from .geo import METERS_PER_KM, Coord, interpolate, nearest_on_line, simplify
+from .geo import METERS_PER_KM, Coord, inside, interpolate, nearest_on_line, simplify
 from .providers import routes as route_service
 from .providers import weather
 from .providers.base import Hourly, RawRoute, VehicleProfile
 from .recommend import rank_key, recommend
 from .regions import RiskProfile
 from .risk import FACTORS, Assessment, Risk, assess
+from .time_windows import TimeWindow
 
 TRACK_STEP_KM = 8.0
 DISPLAY_TOLERANCE_DEG = 0.0006  # ~60 m; invisible at highway zooms
@@ -40,6 +41,7 @@ class TripRequest:
     profile: RiskProfile
     rest_stops: bool = True
     closures: tuple[Closure, ...] = ()  # in force around the trip; see closures.active_near
+    time_windows: tuple[TimeWindow, ...] = ()  # city truck bans around the trip; see time_windows.for_trip
 
     @property
     def gross_t(self) -> float:
@@ -107,6 +109,12 @@ class _Route:
             if dist <= c.radius_km:
                 self.closure_hits.append((c, km))
         self.closure_hits.sort(key=lambda hit: hit[1])
+        # City truck bans this route passes through: where it enters and leaves each city (km).
+        self.window_hits: list[tuple[TimeWindow, float, float]] = []
+        for w in req.time_windows:
+            if w.applies_to(req.gross_t) and (span := inside(raw.coords, self.cum_km, (w.lon, w.lat), w.radius_km)):
+                self.window_hits.append((w, *span))
+        self.window_hits.sort(key=lambda hit: hit[1])
         kms = _checkpoint_kms(self.total_km, req.interval_km)
         self.points = []
         for km, owns in zip(kms, _owned_ranges(kms)):
@@ -254,6 +262,12 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
     closures = [
         c.public(km) for c, km in route.closure_hits if c.active_at(route.clock(departure, route.drive_s_at(km)))
     ]
+    # A city ban counts if it is in force at any moment the truck is inside the city.
+    windows = []
+    for w, enter_km, leave_km in route.window_hits:
+        enter = route.clock(departure, route.drive_s_at(enter_km))
+        if (at := w.first_in_force(enter, route.clock(departure, route.drive_s_at(leave_km)))) is not None:
+            windows.append(w.public(enter_km, at))
     summary = {
         "km_by_level": {k: round(v, 1) for k, v in by_level.items()},
         "hazard_km": {k: round(v, 1) for k, v in hazard_km.items() if v > 0},
@@ -263,6 +277,7 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
         "checkpoint_count": len(route.points),
         "closures": closures,
         "closed": any(c["kind"] == "closed" for c in closures),
+        "time_windows": windows,
     }
     return checkpoints, summary
 

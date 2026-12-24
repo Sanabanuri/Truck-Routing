@@ -121,6 +121,8 @@ class AlertPreference(models.Model):
     email = models.BooleanField(default=True)
     # Push to the browsers and phones where this person turned notifications on.
     push = models.BooleanField(default=True)
+    # A morning email with the weather on the next 24 hours of trips.
+    digest = models.BooleanField(default=True)
     # Email only when the risk reaches this level (or eases from it).
     email_level = models.PositiveSmallIntegerField(choices=LEVEL_CHOICES[1:], default=int(Risk.HIGH))
     updated_at = models.DateTimeField(auto_now=True)
@@ -164,3 +166,19 @@ class PushSubscription(models.Model):
 
     def __str__(self) -> str:
         return f"push for user {self.user_id} ({self.device or 'browser'})"
+
+
+class Digest(TenantModel):
+    """One morning summary for one company and local day. Unique, so it is never sent twice."""
+
+    date = models.DateField()  # the company's local date
+    trips = models.PositiveIntegerField(default=0)
+    recipients = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-date"]
+        constraints = [models.UniqueConstraint(fields=["organization", "date"], name="alerts_digest_unique")]
+
+    def __str__(self) -> str:
+        return f"digest {self.date} for {self.organization_id}"

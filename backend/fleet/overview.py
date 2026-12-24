@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 
 from orgs.models import Organization
 
-from .models import Trip
+from .models import RoadReport, Trip
 
 AHEAD = timedelta(hours=48)  # planned trips this close count as active, as for monitoring
 JUST_LEFT = timedelta(hours=1)
@@ -45,6 +45,12 @@ def _pin(trip: Trip) -> dict:
         "watch": [watch["lon"], watch["lat"]] if watch.get("lon") is not None else None,
         "departure": trip.departure,
     }
+
+
+def open_reports(qs):
+    """Reports not yet resolved and recent enough to still be true."""
+    since = timezone.now() - timedelta(hours=RoadReport.LIFETIME_HOURS)
+    return qs.filter(resolved_at__isnull=True, created_at__gte=since)
 
 
 def build(org: Organization, tz: ZoneInfo, *, now: datetime | None = None) -> dict:
@@ -96,6 +102,11 @@ def build(org: Organization, tz: ZoneInfo, *, now: datetime | None = None) -> di
         "next_departures": [t for t in active if t.status == Trip.Status.PLANNED and t.departure >= now][:LIST_SIZE],
         "approvals": list(pending.select_related("vehicle", "driver").order_by("departure")[:LIST_SIZE]),
         "map": [_pin(t) for t in active],
+        "road_reports": list(
+            open_reports(RoadReport.objects.filter(organization=org)).select_related("trip", "reported_by")[
+                : LIST_SIZE * 2
+            ]
+        ),
         "truncated": len(active) == MAX_ACTIVE,
         "setup": setup(org),
     }

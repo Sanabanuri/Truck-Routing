@@ -146,17 +146,27 @@ export function ReportsPage() {
         title={t("reports.title")}
         subtitle={t("reports.subtitle")}
         actions={
-          <a
-            href={invalid ? undefined : fleetApi.reports.csvUrl(report.orgId, query)}
-            aria-disabled={invalid}
-            download
-            title={t("reports.downloadHint")}
-            className={`inline-flex h-9 items-center rounded-full border border-line-2 bg-card px-4 text-[14px] font-medium transition hover:bg-hover ${
-              invalid ? "pointer-events-none opacity-55" : ""
-            }`}
-          >
-            {t("reports.download")}
-          </a>
+          <div className="flex gap-2">
+            {(
+              [
+                ["pdf", fleetApi.reports.pdfUrl, "reports.downloadPdf", "reports.downloadPdfHint"],
+                ["csv", fleetApi.reports.csvUrl, "reports.download", "reports.downloadHint"],
+              ] as const
+            ).map(([kind, url, label, hint]) => (
+              <a
+                key={kind}
+                href={invalid ? undefined : url(report.orgId, query)}
+                aria-disabled={invalid}
+                download
+                title={t(hint)}
+                className={`inline-flex h-9 items-center rounded-full border border-line-2 bg-card px-4 text-[14px] font-medium transition hover:bg-hover ${
+                  invalid ? "pointer-events-none opacity-55" : ""
+                }`}
+              >
+                {t(label)}
+              </a>
+            ))}
+          </div>
         }
       />
       <div className="mb-5 flex flex-wrap items-center gap-2">

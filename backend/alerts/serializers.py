@@ -38,7 +38,7 @@ class NotificationSerializer(serializers.ModelSerializer):
 class AlertPreferenceSerializer(serializers.ModelSerializer):
     class Meta:
         model = AlertPreference
-        fields = ["email", "email_level", "push"]
+        fields = ["email", "email_level", "push", "digest"]
 
 
 class PushKeysSerializer(serializers.Serializer):

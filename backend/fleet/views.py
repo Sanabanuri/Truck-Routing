@@ -7,7 +7,7 @@ from datetime import datetime, time
 
 from django.db import transaction
 from django.db.models import ProtectedError, Q
-from django.http import StreamingHttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import status
@@ -21,22 +21,29 @@ from audit.mixins import AuditedMixin
 from audit.services import record
 from billing import services as billing
 from billing.plans import Feature, Limit
+from integrations import events
 from orgs.roles import Perm
 from orgs.tenancy import OrgScopedMixin, OrgScopedViewSet
 from routing.providers import ProviderError
 from routing.views import PlanThrottle, provider_error_response
 
-from . import approvals, export, overview, reports, services
-from .models import Driver, Trip, TripTemplate, Vehicle
+from . import approvals, export, overview, report_pdf, reports, services
+from .models import Driver, RoadReport, Trip, TripTemplate, Vehicle
 from .serializers import (
     ApprovalSerializer,
     DriverSerializer,
+    RoadReportCreateSerializer,
+    RoadReportSerializer,
     TripSerializer,
     TripTemplateSerializer,
     VehicleSerializer,
 )
 
 MAX_SEARCH = 100
+
+
+class ReportThrottle(UserRateThrottle):
+    scope = "report"  # each report notifies the whole fleet team
 
 
 def _active_filter(qs, request):
@@ -175,7 +182,7 @@ class TripViewSet(AuditedMixin, OrgScopedViewSet):
         return {"created_by": self.request.user}
 
     def required_perm(self, request):
-        if self.action == "progress":
+        if self.action in ("progress", "report"):
             return (Perm.TRIPS_MANAGE, Perm.TRIPS_DRIVE)
         if self.action == "approval":
             return Perm.TRIPS_APPROVE
@@ -186,6 +193,8 @@ class TripViewSet(AuditedMixin, OrgScopedViewSet):
     def get_throttles(self):
         if self.action == "plan":
             return [PlanThrottle()]
+        if self.action == "report":
+            return [ReportThrottle()]
         return super().get_throttles()
 
     @action(detail=True, methods=["post"])
@@ -223,6 +232,11 @@ class TripViewSet(AuditedMixin, OrgScopedViewSet):
             trip.status = target
             trip.save(update_fields=["status", "updated_at"])
             self.audit("started" if target == Trip.Status.IN_PROGRESS else "completed", trip)
+            events.emit(
+                self.org.pk,
+                f"trip.{'started' if target == Trip.Status.IN_PROGRESS else 'completed'}",
+                {"trip": events.trip_data(trip)},
+            )
             if target == Trip.Status.IN_PROGRESS:
                 from alerts.tasks import recheck_trip  # watch the road ahead from the real start
 
@@ -245,6 +259,23 @@ class TripViewSet(AuditedMixin, OrgScopedViewSet):
                 changes={"note": ["", s.validated_data["note"]]} if s.validated_data["note"] else None,
             )
         return Response(self.get_serializer(trip).data)
+
+    @action(detail=True, methods=["post"])
+    def report(self, request, org_id, pk=None):
+        """A driver reports something on the road: {"kind", "note", "lat", "lon"}. Only on the road."""
+        trip = self.get_object()  # drivers only ever see their own trips
+        if trip.status != Trip.Status.IN_PROGRESS:
+            raise ValidationError({"detail": "Reports are for trips on the road."})
+        s = RoadReportCreateSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        report = s.save(organization=self.org, trip=trip, reported_by=request.user)
+        self.audit("reported", trip, changes={"report": ["", report.get_kind_display()]})
+        events.emit(self.org.pk, "road_report.created", {"report": events.report_data(report)})
+        from alerts.tasks import notify_road_report
+
+        report_id = str(report.pk)
+        transaction.on_commit(lambda: notify_road_report.delay(report_id))
+        return Response(RoadReportSerializer(report).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["get"], pagination_class=None)
     def alerts(self, request, org_id, pk=None):
@@ -277,6 +308,7 @@ class OverviewView(OrgScopedMixin, APIView):
         ctx = self.get_serializer_context()
         for key in ("attention", "next_departures", "approvals"):
             data[key] = TripSerializer(data[key], many=True, context=ctx).data
+        data["road_reports"] = RoadReportSerializer(data["road_reports"], many=True).data
         return Response(data)
 
     def get_serializer_context(self):
@@ -316,6 +348,26 @@ class ReportCsvView(OrgScopedMixin, APIView):
         return response
 
 
+class ReportPdfThrottle(UserRateThrottle):
+    scope = "report_pdf"  # rendering a PDF costs real CPU
+
+
+class ReportPdfView(OrgScopedMixin, APIView):
+    """GET ?from&to&tz: the period's summary and trips as a PDF to file or send on."""
+
+    read_perm = Perm.REPORTS_VIEW
+    write_perm = Perm.REPORTS_VIEW
+    throttle_classes = [ReportPdfThrottle]
+
+    def get(self, request, org_id):
+        tz, start, end, trips = _report_trips(self, request)
+        pdf = report_pdf.render(self.org, trips, reports.summary(trips), tz, start, end)
+        response = HttpResponse(pdf, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="lanecast-trips-{start}-to-{end}.pdf"'
+        response["Cache-Control"] = "no-store"
+        return response
+
+
 class ExportThrottle(UserRateThrottle):
     scope = "export"  # the whole company in one response: heavy, and rarely needed
 
@@ -332,3 +384,39 @@ class ExportView(OrgScopedMixin, APIView):
         record(self.org, "company.exported", target=self.org, request=request)
         stamp = timezone.now().strftime("%Y%m%d")
         return Response(data, headers={"Content-Disposition": f'attachment; filename="lanecast-export-{stamp}.json"'})
+
+
+class RoadReportViewSet(OrgScopedViewSet):
+    """What drivers reported. GET lists the open ones (`?all=1`: the last 100); POST …/resolve closes one."""
+
+    model = RoadReport
+    serializer_class = RoadReportSerializer
+    pagination_class = None
+    http_method_names = ["get", "post", "head", "options"]
+    read_perm = Perm.TRIPS_VIEW_ALL
+    write_perm = Perm.TRIPS_MANAGE
+
+    def get_queryset(self):
+        qs = super().get_queryset().select_related("trip", "reported_by")
+        if self.action == "list" and self.request.query_params.get("all") != "1":
+            return overview.open_reports(qs)
+        return qs[:100] if self.action == "list" else qs
+
+    def create(self, request, *args, **kwargs):  # reports come from a trip: POST /trips/<id>/report
+        return Response(status=status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    @action(detail=True, methods=["post"])
+    def resolve(self, request, org_id, pk=None):
+        with transaction.atomic():
+            report = self.get_queryset().select_for_update(of=("self",)).get(pk=self.get_object().pk)
+            if report.resolved_at is None:
+                report.resolved_at, report.resolved_by = timezone.now(), request.user
+                report.save(update_fields=["resolved_at", "resolved_by"])
+                record(
+                    self.org,
+                    "road_report.resolved",
+                    target=report,
+                    label=f"Road report: {report.get_kind_display()}",
+                    request=request,
+                )
+        return Response(self.get_serializer(report).data)

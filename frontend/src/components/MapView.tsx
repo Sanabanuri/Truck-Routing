@@ -9,7 +9,8 @@ import i18n from "../i18n";
 import { LEVEL_COLORS, RISK, UNKNOWN_COLOR, duration, esc, km, num, routeName, when } from "../lib/format";
 import { reading, reason, visibility } from "../lib/risk";
 import { pointAlong, truckAt } from "../lib/track";
-import type { Checkpoint, Heatmap, Plan } from "../types";
+import { api } from "../lib/api";
+import type { Checkpoint, Heatmap, MapClosure, Plan } from "../types";
 
 // Arabic and Urdu place names need shaping and bidi reordering, which
 // MapLibre leaves to this plugin. It is bundled (no CDN) and fetched lazily,
@@ -166,6 +167,7 @@ export function MapView(props: Props) {
       map.addSource("segments", { type: "geojson", data: EMPTY });
       map.addSource("checkpoints", { type: "geojson", data: EMPTY });
       map.addSource("stops", { type: "geojson", data: EMPTY });
+      map.addSource("closures", { type: "geojson", data: EMPTY });
 
       // Heat sits under the labels so place names stay readable.
       const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
@@ -248,6 +250,18 @@ export function MapView(props: Props) {
           "circle-stroke-width": ["case", ["boolean", ["feature-state", "active"], false], 2.5, 1.8],
         },
       });
+      // Closures in force: a ring, red when the road is shut, amber for a restriction or incident.
+      map.addLayer({
+        id: "closures",
+        type: "circle",
+        source: "closures",
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 6, 10, 10],
+          "circle-color": "rgba(0,0,0,0)",
+          "circle-stroke-width": 3,
+          "circle-stroke-color": ["case", ["==", ["get", "closed"], 1], "#c9302c", "#f0a020"],
+        },
+      });
       map.addLayer({
         id: "stops",
         type: "circle",
@@ -292,6 +306,20 @@ export function MapView(props: Props) {
         popup.remove();
         cb.current.onHoverCheckpoint(null);
       });
+      map.on("mouseenter", "closures", (e) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        const { name, note } = f.properties as { name: string; note: string };
+        popup
+          .setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number])
+          .setHTML(
+            `<div class="text-[12.5px] leading-snug"><strong class="font-semibold">${esc(name)}</strong>${
+              note ? `<div>${esc(note)}</div>` : ""
+            }</div>`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", "closures", () => popup.remove());
       map.on("click", "route-alt", (e) => {
         const id = e.features?.[0]?.properties.id;
         if (id) cb.current.onSelectRoute(id);
@@ -305,6 +333,26 @@ export function MapView(props: Props) {
       mapRef.current = null;
     };
   }, []);
+
+  // Closures in force now or soon, wherever they are: the planner shows them before and after planning.
+  const [closures, setClosures] = useState<MapClosure[]>([]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api.closures(ctrl.signal).then(setClosures, () => setClosures([]));
+    return () => ctrl.abort();
+  }, []);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    (map.getSource("closures") as GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: closures.map((c) => ({
+        type: "Feature",
+        properties: { closed: c.kind === "closed" ? 1 : 0, name: c.name, note: c.note },
+        geometry: { type: "Point", coordinates: [c.lon, c.lat] },
+      })),
+    });
+  }, [closures, ready]);
 
   // Theme switch: swap the basemap; "style.load" then rebuilds our layers.
   const appliedTheme = useRef(theme);

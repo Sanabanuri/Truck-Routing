@@ -29,6 +29,13 @@ Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It
     - **Billing page** (owners): the plan, usage meters, plans side by side, checkout and invoices. Payment is by bank transfer (staff mark it paid in the admin) or, in development, a sandbox card whose signed webhook runs the real settlement code.
     - **Getting started**: a checklist on the overview for a new company: add a vehicle and a driver, plan a trip, invite the team.
     - **Your data**: owners download everything the company has stored as JSON. Old alerts, activity and gateway messages are purged daily (`RETENTION_*`).
+13. More for fleets ([ADR-0008](docs/adr/0008-should-features.md)):
+    - **Morning digest**: at `DIGEST_HOUR` (default 5) local time, owners, dispatchers and safety officers get one email (and a notification) with the weather on every trip leaving or on the road in the next 24 h, worst first. Sent once a day per company; each person can turn it off.
+    - **Driver reports**: a driver on the road reports a closed road, accident, flooding or bad weather, with the phone's position if shared. The fleet team is alerted and sees it on the overview; staff can publish a report as a 12 h road closure from the admin.
+    - **City truck bans**: staff enter official time windows (centre, radius, hours, days, minimum weight, and a required source). A route that would be inside one while it is in force gets a notice on its card with the time it would be there.
+    - **PDF report**: the report period as a printable A4 PDF next to the CSV (Latin script; other names print as "?").
+    - **API and webhooks** (Business plan): owners make read or write API keys and webhooks under Settings. See [API and webhooks](#api-and-webhooks).
+    - **Help** (`/help`): short answers in English, Urdu and Arabic, with search.
 
 ## Risk profiles (`backend/routing/regions.py`, `backend/routing/risk.py`)
 
@@ -297,6 +304,29 @@ Set `EMAIL_BACKEND` to SMTP and `FRONTEND_URL` to the https address: `check --de
 
 Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument) enable error tracking.
 
+## API and webhooks
+
+Keys are made under **Settings → API and webhooks** and shown once; only their SHA-256 is stored. Send one
+as `Authorization: Bearer lc_…`. A key reads only its own company; another company's ids answer 404.
+
+| Method | Path | Key |
+|---|---|---|
+| GET | `/api/v1/trips?status=planned,in_progress&from=YYYY-MM-DD&to=YYYY-MM-DD` | read |
+| POST | `/api/v1/trips` (same body as the app's trip form) | write |
+| GET | `/api/v1/trips/<id>` | read |
+| POST | `/api/v1/trips/<id>/plan`: plan on the latest forecast; counts towards the plan's monthly trip plans | write |
+| GET | `/api/v1/vehicles` | read |
+
+Limits: `THROTTLE_API` per key (default 120/min), plus the planning limit on `/plan`. A company that leaves
+the Business plan gets HTTP 402.
+
+Webhooks POST JSON `{"id", "type", "created", "data"}` for `trip.risk_changed`, `trip.started`,
+`trip.completed` and `road_report.created`. Each carries `Lanecast-Signature: t=<unix>,v1=<hex>`, where
+`v1` is HMAC-SHA256 of `"<t>." + body` with the webhook's signing secret: compare in constant time and
+reject anything older than five minutes. Addresses must be https on port 443 or 8443 and resolve only to
+public IPs; the connection is pinned to the checked IP (no DNS rebinding) and never follows redirects.
+Failures are retried with backoff for about an hour; after 15 failures in a row a webhook is switched off.
+
 ## Known limits
 
 - **Truck routing needs Valhalla running.** Without `VALHALLA_URL` the app falls back to OSRM's car
@@ -312,16 +342,17 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
 - **Monitoring needs a scheduler.** The hourly re-check runs from Celery beat (the `beat` service in
   Docker). Where there is none, such as Render's free plan, schedule `python manage.py recheck_trips`
   as a cron job; without either, trips are re-checked only when someone presses Re-check.
-- **Alerts.** Alert emails are in English only (WhatsApp and browser notifications follow the
-  reader's language), and the morning corridor digest is not built.
-- **Operations.** Not built yet: the public REST API with API keys and webhooks, city truck time-window
-  rules, fuel stations and rest areas from OSM, PDF reports, incident reports from drivers, and notifying the safety officer when a trip starts waiting (they see
-  it on the overview). Closures show on the overview map and the route cards, not yet on the planner map.
+- **Alerts.** Alert and digest emails are in English only (WhatsApp and browser notifications follow
+  the reader's language).
+- **Operations.** Not built yet: fuel stations and rest areas from OSM, border wait times, and notifying
+  the safety officer when a trip starts waiting (they see it on the overview).
+- **Truck bans ship empty.** No city rules are bundled: staff enter each from an official notice, with
+  its source. The PDF report prints Latin script only.
 - **Billing.** No card gateway is integrated yet. Safepay, PayFast, JazzCash or Easypaisa, and Tap
   or PayTabs in the Gulf, each need a merchant account; each adds one class in `billing/gateways/`. Trucks
   are billed at checkout, so trucks added mid-period aren't charged until the next payment; build a
   true-up before self-serve card payments. No tax (GST/VAT) calculation, PDF invoices or automatic
-  renewal yet: renewing is a new checkout. The help centre, terms of service and privacy policy are
+  renewal yet: renewing is a new checkout. Terms of service and a privacy policy are
   still to be written, and there has been no external penetration test.
 - **Departure window.** Departure can be at most 5 days ahead, so the forecast covers the whole trip and the 48 h slider.
 
