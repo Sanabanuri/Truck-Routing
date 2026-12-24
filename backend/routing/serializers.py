@@ -45,15 +45,33 @@ class PointSerializer(serializers.Serializer):
     label = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
 
-class VehicleSerializer(serializers.Serializer):
-    """Truck dimensions. Limits are generous physical bounds, not legal limits."""
+# Generous physical bounds for a road vehicle, not legal limits. Shared with fleet.Vehicle.
+VEHICLE_LIMITS: dict[str, tuple[float, float]] = {
+    "gross_weight_t": (1, 100),
+    "axle_load_t": (1, 25),
+    "height_m": (1.5, 5.5),
+    "width_m": (1.2, 4.0),
+    "length_m": (3, 35),
+    "axle_count": (2, 12),
+}
 
-    gross_weight_t = serializers.FloatField(min_value=1, max_value=100)
-    axle_load_t = serializers.FloatField(min_value=1, max_value=25, required=False)
-    height_m = serializers.FloatField(min_value=1.5, max_value=5.5, required=False)
-    width_m = serializers.FloatField(min_value=1.2, max_value=4.0, required=False)
-    length_m = serializers.FloatField(min_value=3, max_value=35, required=False)
-    axle_count = serializers.IntegerField(min_value=2, max_value=12, required=False)
+
+def _bounded(field: str, **kwargs):
+    lo, hi = VEHICLE_LIMITS[field]
+    if field == "axle_count":
+        return serializers.IntegerField(min_value=int(lo), max_value=int(hi), **kwargs)
+    return serializers.FloatField(min_value=lo, max_value=hi, **kwargs)
+
+
+class VehicleSerializer(serializers.Serializer):
+    """Truck dimensions for one plan."""
+
+    gross_weight_t = _bounded("gross_weight_t")
+    axle_load_t = _bounded("axle_load_t", required=False)
+    height_m = _bounded("height_m", required=False)
+    width_m = _bounded("width_m", required=False)
+    length_m = _bounded("length_m", required=False)
+    axle_count = _bounded("axle_count", required=False)
     hazmat = serializers.BooleanField(default=False)
 
     def to_internal_value(self, data) -> VehicleProfile:

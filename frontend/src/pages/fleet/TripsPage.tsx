@@ -1,0 +1,484 @@
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Modal,
+  Notice,
+  PageHeader,
+  SelectField,
+  SkeletonRows,
+  TextField,
+} from "../../components/kit";
+import { Swatch } from "../../components/ui";
+import { ApiError } from "../../lib/api";
+import {
+  type Driver,
+  type FleetVehicle,
+  NEXT_STATUS,
+  TRIP_STATUSES,
+  type Trip,
+  type TripStatus,
+  fleetApi,
+} from "../../lib/fleet";
+import { dateTime, duration, km, nextHour, RISK, RISK_KEYS, shortPlace, toLocalInput } from "../../lib/format";
+import { Link } from "../../lib/Link";
+import { useSession } from "../../lib/useSession";
+import { FleetLayout } from "./FleetLayout";
+import { useOrgData } from "./useOrgData";
+import { RouteFields } from "./routeFields";
+import { type RouteState, plannerLink, toPlace, toPoint } from "./route";
+
+const STATUS_TONE: Record<TripStatus, "neutral" | "green" | "amber" | "ink"> = {
+  planned: "neutral",
+  in_progress: "amber",
+  completed: "green",
+  cancelled: "neutral",
+};
+
+export interface TripDraft {
+  route: RouteState;
+  vehicle?: string | null;
+  departure?: string;
+}
+
+export function TripEditor({
+  trip,
+  draft,
+  vehicles,
+  drivers,
+  onClose,
+  onSaved,
+}: {
+  trip: Trip | null;
+  draft?: TripDraft;
+  vehicles: FleetVehicle[];
+  drivers: Driver[];
+  onClose: () => void;
+  onSaved: (planned: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const { active } = useSession();
+  const orgId = active?.organization.id ?? "";
+  const [route, setRoute] = useState<RouteState>(
+    () =>
+      draft?.route ?? {
+        origin: toPlace(trip?.origin),
+        destination: toPlace(trip?.destination),
+        region: trip?.region ?? active?.organization.region ?? "",
+        interval_km: trip?.interval_km ?? 25,
+        rest_stops: trip?.rest_stops ?? true,
+      },
+  );
+  const [departure, setDeparture] = useState(() =>
+    toLocalInput(trip ? new Date(trip.departure) : draft?.departure ? new Date(draft.departure) : nextHour()),
+  );
+  const usable = vehicles.filter((v) => v.is_active || v.id === trip?.vehicle);
+  const [vehicle, setVehicle] = useState(trip?.vehicle ?? draft?.vehicle ?? usable[0]?.id ?? "");
+  const [driver, setDriver] = useState(trip?.driver ?? "");
+  const [reference, setReference] = useState(trip?.reference ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!route.origin || !route.destination) {
+      setError(new ApiError(t("form.pickBoth")));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const body = {
+      origin: toPoint(route.origin),
+      destination: toPoint(route.destination),
+      region: route.region,
+      interval_km: route.interval_km,
+      rest_stops: route.rest_stops,
+      departure: new Date(departure).toISOString(),
+      vehicle,
+      driver: driver || null,
+      reference: reference.trim(),
+    };
+    try {
+      const saved = trip ? await fleetApi.trips.update(orgId, trip.id, body) : await fleetApi.trips.create(orgId, body);
+      // Plan straight away when the departure is within the forecast; a failure leaves it unplanned.
+      let planned = false;
+      if (!saved.summary) {
+        planned = await fleetApi.trips.plan(orgId, saved.id).then(
+          () => true,
+          () => false,
+        );
+      }
+      onSaved(planned);
+    } catch (err) {
+      setError(err as ApiError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const locked = trip !== null && trip.status !== "planned";
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={trip ? t("trips.edit") : t("trips.add")}
+      footer={
+        <>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
+          <Button type="submit" form="trip-form" variant="primary" busy={busy} disabled={!vehicle}>
+            {t("trips.saveAndPlan")}
+          </Button>
+        </>
+      }
+    >
+      <form id="trip-form" onSubmit={submit} className="grid gap-3.5 sm:grid-cols-2" noValidate>
+        {error && (Object.keys(error.fields).length === 0 || error.fields.detail) && (
+          <div className="sm:col-span-2">
+            <Notice tone="error">{error.message}</Notice>
+          </div>
+        )}
+        {usable.length === 0 && (
+          <div className="sm:col-span-2">
+            <Notice>
+              {t("trips.needVehicle")}{" "}
+              <Link to="/fleet/vehicles" className="font-semibold underline">
+                {t("vehicles.add")}
+              </Link>
+            </Notice>
+          </div>
+        )}
+        {locked && (
+          <div className="sm:col-span-2">
+            <Notice>{t("trips.locked")}</Notice>
+          </div>
+        )}
+        <fieldset disabled={locked} className="contents">
+          <RouteFields value={route} onChange={setRoute} errors={error?.fields} />
+          <TextField
+            label={t("form.departure")}
+            type="datetime-local"
+            value={departure}
+            onChange={(e) => setDeparture(e.target.value)}
+            error={error?.fields.departure}
+            hint={t("trips.departureHint")}
+          />
+          <SelectField
+            label={t("trips.vehicle")}
+            value={vehicle}
+            onChange={(e) => setVehicle(e.target.value)}
+            error={error?.fields.vehicle}
+          >
+            {usable.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name} · {v.registration}
+              </option>
+            ))}
+          </SelectField>
+        </fieldset>
+        <SelectField
+          label={t("trips.driver")}
+          value={driver}
+          onChange={(e) => setDriver(e.target.value)}
+          error={error?.fields.driver}
+        >
+          <option value="">{t("trips.noDriver")}</option>
+          {drivers
+            .filter((d) => d.is_active || d.id === trip?.driver)
+            .map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+        </SelectField>
+        <TextField
+          label={t("trips.reference")}
+          value={reference}
+          onChange={(e) => setReference(e.target.value)}
+          maxLength={60}
+          placeholder={t("trips.referencePlaceholder")}
+          error={error?.fields.reference}
+        />
+      </form>
+    </Modal>
+  );
+}
+
+function RiskCell({ trip }: { trip: Trip }) {
+  const { t } = useTranslation();
+  const s = trip.summary;
+  if (!s) return <span className="text-[13px] text-muted">{t("trips.notPlanned")}</span>;
+  if (s.status !== "ok" || !s.route) {
+    return <Badge tone="red">{s.status === "no_routes" ? t("trips.noRoute") : t("trips.noSafeRoute")}</Badge>;
+  }
+  const key = RISK_KEYS[Math.max(0, Math.min(RISK_KEYS.length - 1, s.route.max_level))];
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="inline-flex items-center gap-1.5 font-medium">
+        <Swatch color={RISK[key].color} />
+        {t(`risk.${key}`)}
+      </span>
+      <span className="text-[12px] tabular-nums text-muted">
+        <bdi>
+          {km(s.route.distance_km)} · {duration(s.route.duration_hours)}
+        </bdi>
+        {!s.route.truck_aware && ` · ${t("trips.carRouting")}`}
+      </span>
+    </div>
+  );
+}
+
+const PAGE_SIZE = 25;
+
+export function TripsPage() {
+  const { t } = useTranslation();
+  const { can, active } = useSession();
+  const orgId = active?.organization.id ?? "";
+  const [status, setStatus] = useState<TripStatus | "">("");
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [editing, setEditing] = useState<Trip | "new" | null>(null);
+  const [notice, setNotice] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const manage = can("trips.manage");
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setQuery(q.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(id);
+  }, [q]);
+
+  const search = useMemo(() => {
+    const p = new URLSearchParams({
+      page: String(page),
+      page_size: String(PAGE_SIZE),
+    });
+    if (status) p.set("status", status);
+    if (query) p.set("q", query);
+    return `?${p}`;
+  }, [page, status, query]);
+
+  const trips = useOrgData((org, signal) => fleetApi.trips.page(org, search, signal), search);
+  const vehicles = useOrgData((org, signal) => fleetApi.vehicles.list(org, "", signal));
+  const drivers = useOrgData((org, signal) =>
+    can("drivers.view") ? fleetApi.drivers.list(org, "", signal) : Promise.resolve([] as Driver[]),
+  );
+  const { reload } = trips;
+
+  const vehicleById = useMemo(() => new Map((vehicles.data ?? []).map((v) => [v.id, v])), [vehicles.data]);
+
+  const act = async (trip: Trip, fn: () => Promise<unknown>, success?: string) => {
+    setBusyId(trip.id);
+    setNotice(null);
+    try {
+      await fn();
+      if (success) setNotice({ tone: "success", text: success });
+      reload();
+    } catch (e) {
+      setNotice({ tone: "error", text: (e as Error).message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const data = trips.data;
+  const pages = data ? Math.max(1, Math.ceil(data.count / PAGE_SIZE)) : 1;
+
+  return (
+    <FleetLayout>
+      <PageHeader
+        title={t("fleet.nav.trips")}
+        subtitle={manage ? t("trips.subtitle") : t("trips.subtitleOwn")}
+        actions={
+          manage && (
+            <Button variant="primary" onClick={() => setEditing("new")}>
+              {t("trips.add")}
+            </Button>
+          )
+        }
+      />
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div
+          className="inline-flex flex-wrap gap-0.5 rounded-lg bg-sand p-[3px]"
+          role="radiogroup"
+          aria-label={t("common.status")}
+        >
+          {(["", ...TRIP_STATUSES] as const).map((s) => (
+            <button
+              key={s || "all"}
+              type="button"
+              role="radio"
+              aria-checked={status === s}
+              onClick={() => {
+                setStatus(s);
+                setPage(1);
+              }}
+              className={`rounded-md px-3 py-1.5 text-[13px] font-medium transition ${status === s ? "bg-card text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}
+            >
+              {s ? t(`trips.status.${s}`) : t("common.all")}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={t("trips.search")}
+          aria-label={t("trips.search")}
+          maxLength={100}
+          className="h-9 min-w-[200px] flex-1 rounded-lg border border-line-2 bg-card px-3 text-[13.5px] focus:border-ink focus:outline-none focus:ring-3 focus:ring-amber/35 sm:max-w-xs"
+        />
+      </div>
+
+      {(trips.error || notice) && (
+        <div className="mb-4">
+          <Notice tone={notice?.tone ?? "error"}>{trips.error ?? notice?.text}</Notice>
+        </div>
+      )}
+      {!data && !trips.error && <SkeletonRows rows={5} />}
+      {data && data.count === 0 && (
+        <EmptyState
+          title={query || status ? t("trips.noMatch") : t("trips.emptyTitle")}
+          body={query || status ? undefined : manage ? t("trips.emptyBody") : t("trips.emptyBodyOwn")}
+          action={
+            manage &&
+            !query &&
+            !status && (
+              <Button variant="primary" onClick={() => setEditing("new")}>
+                {t("trips.add")}
+              </Button>
+            )
+          }
+        />
+      )}
+      {data && data.count > 0 && (
+        <ul className="flex flex-col gap-2.5">
+          {data.results.map((trip) => (
+            <li key={trip.id} className="rounded-xl border border-line bg-card shadow-card">
+              <div className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] sm:items-start">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="font-display text-[16px] font-semibold">
+                      {shortPlace(trip.origin.label)} <span className="inline-block rtl:-scale-x-100">→</span>{" "}
+                      {shortPlace(trip.destination.label)}
+                    </strong>
+                    <Badge tone={STATUS_TONE[trip.status]}>{t(`trips.status.${trip.status}`)}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[12.5px] text-muted">
+                    {dateTime(trip.departure)}
+                    {trip.reference && (
+                      <>
+                        {" · "}
+                        <bdi>{trip.reference}</bdi>
+                      </>
+                    )}
+                  </p>
+                </div>
+                <div className="text-[13px]">
+                  <p className="font-medium">{trip.vehicle_name}</p>
+                  <p className="text-muted">
+                    <bdi dir="ltr">{trip.vehicle_registration}</bdi>
+                    {trip.driver_name && <> · {trip.driver_name}</>}
+                  </p>
+                </div>
+                <RiskCell trip={trip} />
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-1 border-t border-line px-3 py-2">
+                <Link
+                  to={plannerLink(trip, vehicleById.get(trip.vehicle), trip.departure)}
+                  className="inline-flex h-8 items-center rounded-lg border border-line-2 bg-card px-2.5 text-[13px] font-medium hover:border-ink-2"
+                >
+                  {t("trips.openMap")}
+                </Link>
+                {manage && (trip.status === "planned" || trip.status === "in_progress") && (
+                  <Button
+                    size="sm"
+                    busy={busyId === trip.id}
+                    onClick={() => act(trip, () => fleetApi.trips.plan(orgId, trip.id), t("trips.replanned"))}
+                  >
+                    {t("trips.replan")}
+                  </Button>
+                )}
+                {manage &&
+                  NEXT_STATUS[trip.status].map((next) => (
+                    <Button
+                      key={next}
+                      size="sm"
+                      variant={next === "cancelled" ? "ghost" : "secondary"}
+                      disabled={busyId === trip.id}
+                      onClick={() =>
+                        act(trip, () =>
+                          fleetApi.trips.update(orgId, trip.id, {
+                            status: next,
+                          }),
+                        )
+                      }
+                    >
+                      {t(`trips.to.${next}`)}
+                    </Button>
+                  ))}
+                {manage && trip.status === "planned" && (
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(trip)}>
+                    {t("common.edit")}
+                  </Button>
+                )}
+                {manage && (trip.status === "planned" || trip.status === "cancelled") && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-danger"
+                    disabled={busyId === trip.id}
+                    onClick={() =>
+                      window.confirm(t("trips.confirmDelete")) && act(trip, () => fleetApi.trips.remove(orgId, trip.id))
+                    }
+                  >
+                    {t("common.delete")}
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && pages > 1 && (
+        <nav className="mt-4 flex items-center justify-between text-[13px] text-ink-2" aria-label={t("common.pages")}>
+          <span>{t("common.pageOf", { page, pages, count: data.count })}</span>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              {t("common.previous")}
+            </Button>
+            <Button size="sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
+              {t("common.next")}
+            </Button>
+          </div>
+        </nav>
+      )}
+      {editing && vehicles.data && (
+        <TripEditor
+          key={editing === "new" ? "new" : editing.id}
+          trip={editing === "new" ? null : editing}
+          vehicles={vehicles.data}
+          drivers={drivers.data ?? []}
+          onClose={() => setEditing(null)}
+          onSaved={(planned) => {
+            setEditing(null);
+            setNotice({
+              tone: "success",
+              text: planned ? t("trips.savedPlanned") : t("trips.saved"),
+            });
+            reload();
+          }}
+        />
+      )}
+    </FleetLayout>
+  );
+}

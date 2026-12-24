@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
+import Root from "./Root";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ErrorFallback } from "./components/ErrorFallback";
 import "./i18n";
@@ -12,7 +12,7 @@ initObservability();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary fallback={<ErrorFallback />}>
-      <App />
+      <Root />
     </ErrorBoundary>
   </StrictMode>,
 );

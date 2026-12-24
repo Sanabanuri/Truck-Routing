@@ -105,6 +105,30 @@ export function when(iso: string | Date, tz?: string): string {
   }), toDate(iso));
 }
 
+/** A calendar date, e.g. "31 Dec" (the year only when it isn't this year). */
+export function day(iso: string | Date): string {
+  const d = toDate(iso);
+  const otherYear = d.getFullYear() !== new Date().getFullYear();
+  return dtf({ day: "numeric", month: "short", year: otherYear ? "numeric" : undefined }).format(d);
+}
+
+/** Date and time, e.g. "Thu 24 Dec, 3:00 PM": for trips that may be days or months away. */
+export function dateTime(iso: string | Date): string {
+  const d = toDate(iso);
+  const otherYear = d.getFullYear() !== new Date().getFullYear();
+  return formatDate(
+    dtf({
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: otherYear ? "numeric" : undefined,
+      hour: "numeric",
+      minute: "2-digit",
+    }),
+    d,
+  );
+}
+
 export function clock(iso: string | Date, tz?: string): string {
   return formatDate(dtf({ hour: "numeric", minute: "2-digit", timeZone: tz || undefined }), toDate(iso));
 }

@@ -1,0 +1,11 @@
+{% autoescape off %}Hello,
+
+{% if inviter %}{{ inviter }} has invited you{% else %}You have been invited{% endif %} to join {{ organization }} on {{ product }} as {{ role }}.
+
+Open this link to accept:
+{{ link }}
+
+The link works for {{ days }} days and only for this email address. If you weren't expecting it, you can ignore this email.
+
+— The {{ product }} team
+{% endautoescape %}

@@ -12,6 +12,9 @@ x-backend-env: &backend-env
   REDIS_URL: redis://redis:6379/0
   VALHALLA_URL: ${VALHALLA_URL:-}
   SENTRY_DSN: ${SENTRY_DSN:-}
+  # Links in emails (verification, invitations) point here. Emails print to `docker compose logs`.
+  FRONTEND_URL: http://localhost:${APP_PORT:-8000}
+  EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
 
 services:
   db:

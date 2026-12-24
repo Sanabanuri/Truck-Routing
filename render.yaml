@@ -1,5 +1,13 @@
 # Render blueprint: New > Blueprint > pick this repo.
-# Free plan: no database or Redis yet; the app is stateless until Phase 2 adds accounts.
+# Accounts need a database: this uses Render's free PostgreSQL, which Render deletes after
+# 30 days unless upgraded. Fine for demos; use a paid database before real customers.
+# No Redis on the free plan: Celery tasks (invitation emails) run inline in the web process.
+databases:
+  - name: lanecast-db
+    plan: free
+    databaseName: lanecast
+    user: lanecast
+
 services:
   - type: web
     name: lanecast
@@ -15,5 +23,24 @@ services:
         value: ".onrender.com"
       - key: TRUSTED_PROXY_COUNT  # Render's load balancer appends the client IP to X-Forwarded-For
         value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: lanecast-db
+          property: connectionString
+      - key: FRONTEND_URL  # this service's https URL, e.g. https://lanecast.onrender.com (links in emails)
+        sync: false
+      - key: SIGNUP_OPEN
+        value: "true"  # false = invitation-only (create the first owner account before closing it)
+      # Outgoing mail (verification codes, password reset, invitations), e.g. Brevo or Amazon SES SMTP.
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
       - key: SENTRY_DSN
         sync: false

@@ -1,3 +1,5 @@
+import { enApp } from "./app/en";
+
 /** English (source language). Urdu and Arabic must provide every key: see `Messages`. */
 export const en = {
   brand: {
@@ -34,6 +36,8 @@ export const en = {
   trip: {
     edit: "Edit trip",
     summary: "{{when}} · {{weight}} · every {{interval}}",
+    save: "Save to fleet",
+    savedOpen: "Saved · open trips",
   },
   form: {
     from: "From",
@@ -62,6 +66,8 @@ export const en = {
     submit: "Find the safest route",
     submitting: "Checking routes & weather…",
     try: "Try",
+    fleetVehicle: "Fleet vehicle",
+    fleetVehicleNone: "Custom vehicle",
   },
   presets: {
     label: "Vehicle presets",
@@ -238,7 +244,14 @@ export const en = {
   errors: {
     unexpected: "Something went wrong. Please reload the page.",
     reload: "Reload",
+    forbidden: "You don't have permission to do that.",
+    notFound: "That item no longer exists. It may have been deleted.",
+    tooMany: "Too many requests. Please wait a moment and try again.",
+    server: "The server had a problem. Please try again shortly.",
+    generic: "Something went wrong. Please try again.",
+    offline: "Can't reach the server. Check your connection and try again.",
   },
+  ...enApp,
 };
 
 type Strings<T> = { [K in keyof T]: T[K] extends string ? string : Strings<T[K]> };

@@ -1,8 +1,21 @@
+import i18n from "../i18n";
 import type { Heatmap, LngLat, Place, Plan, PlanRequest, RegionCode, RegionProfile } from "../types";
 
 const BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export class ApiError extends Error {}
+/** A failed API call. `fields` maps a form field to its first error, for inline messages. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly fields: Record<string, string>;
+
+  constructor(message: string, status = 0, fields: Record<string, string> = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.fields = fields;
+  }
+}
 
 function firstMessage(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
@@ -15,35 +28,79 @@ function firstMessage(body: unknown): string | null {
   return null;
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+function fieldErrors(body: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!body || typeof body !== "object") return out;
+  for (const [field, value] of Object.entries(body as Record<string, unknown>)) {
+    if (field === "detail") continue;
+    const first = Array.isArray(value) ? value[0] : value;
+    if (typeof first === "string") out[field] = first;
+    else if (first && typeof first === "object") {
+      // Nested serializer (e.g. origin.lat): report it on the parent field.
+      const nested = firstMessage(first);
+      if (nested) out[field] = nested;
+    }
+  }
+  return out;
+}
+
+/** Generic, translated wording for failures whose server text isn't meant for people. */
+function statusMessage(status: number): string {
+  if (status === 401 || status === 403) return i18n.t("errors.forbidden");
+  if (status === 404) return i18n.t("errors.notFound");
+  if (status === 429) return i18n.t("errors.tooMany");
+  if (status >= 500) return i18n.t("errors.server");
+  return i18n.t("errors.generic");
+}
+
+/** The CSRF token Django set (plain name in development, __Host- prefixed in production). */
+export function csrfToken(): string | null {
+  const m = document.cookie.match(/(?:^|;\s*)(?:__Host-)?lc_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body !== undefined) headers.set("Content-Type", "application/json");
+  if (!SAFE_METHODS.has(method)) {
+    const token = csrfToken();
+    if (token) headers.set("X-CSRFToken", token);
+  }
   let res: Response;
   try {
-    res = await fetch(`${BASE}/api/${path}`, {
-      ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
-    });
+    res = await fetch(`${BASE}/api/${path}`, { ...init, method, headers, credentials: "same-origin" });
   } catch (err) {
     if ((err as Error).name === "AbortError") throw err;
-    throw new ApiError("Can't reach the server. Check your connection and try again.");
+    throw new ApiError(i18n.t("errors.offline"));
   }
+  if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new ApiError(firstMessage(body) ?? `Request failed (${res.status}).`);
+  if (!res.ok) {
+    // Our API explains most failures itself; these statuses get translated wording instead.
+    const message = [401, 404, 429].includes(res.status) ? null : firstMessage(body);
+    throw new ApiError(message ?? statusMessage(res.status), res.status, fieldErrors(body));
+  }
   return body as T;
 }
 
+export const json = (body: unknown) => JSON.stringify(body);
+
 export const api = {
   geocode: (q: string, signal?: AbortSignal) =>
-    call<{ results: Place[] }>(`geocode?q=${encodeURIComponent(q)}`, { signal }).then((r) => r.results),
-  plan: (req: PlanRequest, signal?: AbortSignal) =>
-    call<Plan>("plan", { method: "POST", body: JSON.stringify(req), signal }),
+    request<{ results: Place[] }>(`geocode?q=${encodeURIComponent(q)}`, { signal }).then((r) => r.results),
+  plan: (req: PlanRequest, signal?: AbortSignal) => request<Plan>("plan", { method: "POST", body: json(req), signal }),
   heatmap: (corridors: LngLat[][], departure: string, gross_weight_t: number, region: RegionCode, signal?: AbortSignal) =>
-    call<Heatmap>("heatmap", {
+    request<Heatmap>("heatmap", {
       method: "POST",
-      body: JSON.stringify({ corridors, departure, gross_weight_t, region }),
+      body: json({ corridors, departure, gross_weight_t, region }),
       signal,
     }),
   regions: (signal?: AbortSignal) =>
-    call<{ default: RegionCode; profiles: RegionProfile[] }>("regions", { signal }),
+    request<{ default: RegionCode; profiles: RegionProfile[] }>("regions", { signal }),
   detectRegion: (lat: number, lon: number, signal?: AbortSignal) =>
-    call<{ detected: RegionCode }>(`regions?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, { signal }).then((r) => r.detected),
+    request<{ detected: RegionCode }>(`regions?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, { signal }).then(
+      (r) => r.detected,
+    ),
 };

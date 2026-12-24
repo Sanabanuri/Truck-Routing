@@ -1,3 +1,4 @@
+import { arApp } from "./app/ar";
 import type { Messages } from "./en";
 
 /** العربية */
@@ -36,6 +37,8 @@ export const ar: Messages = {
   trip: {
     edit: "تعديل الرحلة",
     summary: "{{when}} · {{weight}} · كل {{interval}}",
+    save: "حفظ في الأسطول",
+    savedOpen: "تم الحفظ · عرض الرحلات",
   },
   form: {
     from: "من",
@@ -64,6 +67,8 @@ export const ar: Messages = {
     submit: "ابحث عن المسار الأكثر أمانًا",
     submitting: "جارٍ فحص المسارات والطقس…",
     try: "جرّب",
+    fleetVehicle: "مركبة من الأسطول",
+    fleetVehicleNone: "مركبة مخصّصة",
   },
   presets: {
     label: "أنواع المركبات",
@@ -240,5 +245,12 @@ export const ar: Messages = {
   errors: {
     unexpected: "حدث خطأ ما. يرجى إعادة تحميل الصفحة.",
     reload: "إعادة التحميل",
+    forbidden: "ليست لديك صلاحية للقيام بذلك.",
+    notFound: "هذا العنصر لم يعد موجودًا، ربما حُذف.",
+    tooMany: "طلبات كثيرة. انتظر لحظة ثم حاول مجددًا.",
+    server: "حدثت مشكلة في الخادم. حاول مجددًا بعد قليل.",
+    generic: "حدث خطأ ما. حاول مجددًا.",
+    offline: "تعذّر الوصول إلى الخادم. تحقّق من اتصالك ثم حاول مجددًا.",
   },
+  ...arApp,
 };

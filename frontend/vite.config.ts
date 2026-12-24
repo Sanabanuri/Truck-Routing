@@ -11,7 +11,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // Local dev talks to Django without CORS.
-    proxy: { "/api": "http://127.0.0.1:8010" },
+    // Local dev talks to Django without CORS. Keep the browser's Host header (the string
+    // shorthand rewrites it): Django's CSRF check compares Origin with Host on sign-in and forms.
+    proxy: { "/api": { target: "http://127.0.0.1:8010", changeOrigin: false } },
   },
 });

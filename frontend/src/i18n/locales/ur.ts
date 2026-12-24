@@ -1,3 +1,4 @@
+import { urApp } from "./app/ur";
 import type { Messages } from "./en";
 
 /** اردو */
@@ -36,6 +37,8 @@ export const ur: Messages = {
   trip: {
     edit: "سفر میں تبدیلی",
     summary: "{{when}} · {{weight}} · ہر {{interval}}",
+    save: "فلیٹ میں محفوظ کریں",
+    savedOpen: "محفوظ ہو گیا · سفر دیکھیں",
   },
   form: {
     from: "کہاں سے",
@@ -64,6 +67,8 @@ export const ur: Messages = {
     submit: "سب سے محفوظ راستہ تلاش کریں",
     submitting: "راستے اور موسم چیک ہو رہے ہیں…",
     try: "آزمائیں",
+    fleetVehicle: "فلیٹ کی گاڑی",
+    fleetVehicleNone: "اپنی مرضی کی گاڑی",
   },
   presets: {
     label: "گاڑی کی اقسام",
@@ -240,5 +245,12 @@ export const ur: Messages = {
   errors: {
     unexpected: "کچھ غلط ہو گیا۔ براہ کرم صفحہ دوبارہ لوڈ کریں۔",
     reload: "دوبارہ لوڈ کریں",
+    forbidden: "آپ کو یہ کام کرنے کی اجازت نہیں۔",
+    notFound: "یہ چیز اب موجود نہیں۔ شاید حذف ہو چکی ہے۔",
+    tooMany: "بہت زیادہ درخواستیں۔ تھوڑی دیر رک کر دوبارہ کوشش کریں۔",
+    server: "سرور میں مسئلہ آ گیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔",
+    generic: "کچھ غلط ہو گیا۔ دوبارہ کوشش کریں۔",
+    offline: "سرور سے رابطہ نہیں ہو رہا۔ اپنا انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔",
   },
+  ...urApp,
 };

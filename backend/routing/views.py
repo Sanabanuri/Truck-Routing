@@ -3,9 +3,10 @@ import logging
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
-from rest_framework.decorators import api_view, throttle_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import UserRateThrottle
 
 from . import heatmap, planner, regions
 from .providers import ProviderError, geocode, registry
@@ -14,11 +15,13 @@ from .serializers import HeatmapSerializer, LocationQuerySerializer, PlanSeriali
 log = logging.getLogger(__name__)
 
 
-class PlanThrottle(AnonRateThrottle):
+# UserRateThrottle keys signed-in callers by user and everyone else by IP, so
+# an account can't sidestep the limits that apply to anonymous use.
+class PlanThrottle(UserRateThrottle):
     scope = "plan"  # each plan fans out to the routing and weather APIs
 
 
-class GeocodeThrottle(AnonRateThrottle):
+class GeocodeThrottle(UserRateThrottle):
     scope = "geocode"  # proxies a shared public geocoder; typing fires several per second
 
 
@@ -26,7 +29,7 @@ def _region(code: str | None, origin: tuple[float, float]) -> regions.RiskProfil
     return regions.get(code) if code else regions.detect(origin)
 
 
-def _provider_error(exc: ProviderError) -> Response:
+def provider_error_response(exc: ProviderError) -> Response:
     log.warning("provider error: %s", exc)
     return Response({"detail": str(exc)}, status=exc.status)
 
@@ -51,6 +54,7 @@ def _cache_status() -> str:
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def health(request):
     """Liveness + readiness for load balancers and uptime checks. 503 when a dependency is down."""
     database = _database_status()
@@ -73,6 +77,7 @@ def health(request):
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def regions_view(request):
     """Region profiles for the client, and the one detected at ?lat=&lon= when given."""
     body = {"default": regions.DEFAULT.code, "profiles": [p.as_dict() for p in regions.PROFILES.values()]}
@@ -84,6 +89,7 @@ def regions_view(request):
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
 @throttle_classes([GeocodeThrottle])
 def geocode_view(request):
     q = request.query_params.get("q", "").strip()
@@ -92,10 +98,11 @@ def geocode_view(request):
     try:
         return Response({"results": geocode.search(q[:120])})
     except ProviderError as exc:
-        return _provider_error(exc)
+        return provider_error_response(exc)
 
 
 @api_view(["POST"])
+@permission_classes([AllowAny])
 @throttle_classes([PlanThrottle])
 def plan_view(request):
     s = PlanSerializer(data=request.data)
@@ -114,10 +121,11 @@ def plan_view(request):
     try:
         return Response(planner.plan(req))
     except ProviderError as exc:
-        return _provider_error(exc)
+        return provider_error_response(exc)
 
 
 @api_view(["POST"])
+@permission_classes([AllowAny])
 @throttle_classes([PlanThrottle])
 def heatmap_view(request):
     s = HeatmapSerializer(data=request.data)
@@ -128,4 +136,4 @@ def heatmap_view(request):
     try:
         return Response(heatmap.build(corridors, d["departure"], d["gross_weight_t"], profile))
     except ProviderError as exc:
-        return _provider_error(exc)
+        return provider_error_response(exc)

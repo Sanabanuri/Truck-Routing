@@ -63,7 +63,7 @@ jobs:
         run: python manage.py makemigrations --check --dry-run
       - name: Tests with coverage
         run: |
-          coverage run manage.py test routing
+          coverage run manage.py test
           coverage report
 
   frontend:

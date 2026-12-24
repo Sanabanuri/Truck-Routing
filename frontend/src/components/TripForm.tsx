@@ -4,6 +4,7 @@ import { duration, nextHour, num, toLocalInput, tonnes, tzName } from "../lib/fo
 import { api } from "../lib/api";
 import { REGION_CODES, useRegionProfiles } from "../lib/regions";
 import { DEFAULT_VEHICLE } from "../lib/share";
+import type { FleetVehicle } from "../lib/fleet";
 import type { IntervalKm, Place, PlanRequest, RegionCode } from "../types";
 import { PlaceInput } from "./PlaceInput";
 import { Spinner, Toggle, inputCls, labelCls } from "./ui";
@@ -40,7 +41,12 @@ const unitCls = "pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 tex
 interface Props {
   initial?: PlanRequest | null;
   busy: boolean;
-  onSubmit: (req: PlanRequest) => void;
+  /** The signed-in organization's active vehicles, when there are any. */
+  fleet?: FleetVehicle[] | null;
+  /** The fleet vehicle the trip was last planned with. */
+  initialVehicleId?: string | null;
+  /** `vehicleId` is set only while the dimensions still match that fleet vehicle. */
+  onSubmit: (req: PlanRequest, vehicleId: string | null) => void;
 }
 
 function toPlace(p: PlanRequest["origin"]): Place {
@@ -60,7 +66,17 @@ function inRange(n: number, min: number, max: number) {
   return Number.isFinite(n) && n >= min && n <= max;
 }
 
-export function TripForm({ initial, busy, onSubmit }: Props) {
+/** Whether the form's vehicle fields still describe this fleet vehicle. */
+function sameVehicle(v: FleetVehicle, weight: number, height: number, axles: number, hazmat: boolean) {
+  return (
+    v.gross_weight_t === weight &&
+    (v.height_m ?? Number.NaN).toString() === height.toString() &&
+    (v.axle_count ?? Number.NaN).toString() === axles.toString() &&
+    v.hazmat === hazmat
+  );
+}
+
+export function TripForm({ initial, busy, fleet, initialVehicleId = null, onSubmit }: Props) {
   const { t } = useTranslation();
   const ids = useId();
   const profiles = useRegionProfiles();
@@ -77,6 +93,7 @@ export function TripForm({ initial, busy, onSubmit }: Props) {
   const [region, setRegion] = useState<RegionCode | "auto">(initial?.region ?? "auto");
   const [detected, setDetected] = useState<RegionCode | null>(null);
   const [touched, setTouched] = useState(false);
+  const [fleetId, setFleetId] = useState<string | null>(initialVehicleId);
 
   // Show which profile "automatic" resolves to for the chosen origin.
   useEffect(() => {
@@ -106,6 +123,17 @@ export function TripForm({ initial, busy, onSubmit }: Props) {
   const effective = region === "auto" ? detected : region;
   const policy = profiles?.find((p) => p.code === effective)?.rest;
   const activePreset = PRESETS.find((p) => p.weight === weightNum && p.height === heightNum && p.axles === axlesNum);
+  const fleetVehicle = fleet?.find((v) => v.id === fleetId && sameVehicle(v, weightNum, heightNum, axlesNum, hazmat)) ?? null;
+
+  const applyFleetVehicle = (id: string) => {
+    const v = fleet?.find((f) => f.id === id);
+    setFleetId(v?.id ?? null);
+    if (!v) return;
+    setWeight(String(v.gross_weight_t));
+    setHeight(v.height_m != null ? String(v.height_m) : "");
+    setAxles(v.axle_count != null ? String(v.axle_count) : "");
+    setHazmat(v.hazmat);
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,7 +152,7 @@ export function TripForm({ initial, busy, onSubmit }: Props) {
       interval_km: intervalKm,
       rest_stops: restStops,
       ...(region !== "auto" && { region }),
-    });
+    }, fleetVehicle?.id ?? null);
   };
 
   const numberInput = (
@@ -213,6 +241,21 @@ export function TripForm({ initial, busy, onSubmit }: Props) {
 
       <fieldset className="flex flex-col gap-2 rounded-[10px] border border-line bg-card/60 p-2.5">
         <legend className={`${labelCls} px-1`}>{t("form.vehicle")}</legend>
+        {fleet && fleet.length > 0 && (
+          <select
+            aria-label={t("form.fleetVehicle")}
+            value={fleetVehicle?.id ?? ""}
+            onChange={(e) => applyFleetVehicle(e.target.value)}
+            className={`${inputCls} cursor-pointer pe-2`}
+          >
+            <option value="">{t("form.fleetVehicleNone")}</option>
+            {fleet.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name} · {v.registration} · {tonnes(v.gross_weight_t)}
+              </option>
+            ))}
+          </select>
+        )}
         <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("presets.label")}>
           {PRESETS.map((p) => (
             <button

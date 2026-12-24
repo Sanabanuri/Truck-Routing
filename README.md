@@ -74,6 +74,10 @@ backend/   Django 5.2 LTS + Django REST Framework
                     valhalla.py + osrm.py (routing), open_meteo.py (weather + dust), photon.py (places);
                     http.py gives every outbound call one deadline, a size cap and no redirects
     tasks.py        Celery tasks
+  accounts/         User (email login), allauth adapter, TOTP QR endpoint, email templates
+  orgs/             companies, roles and permissions, members, invitations; tenancy.py holds the
+                    org-scoped base views and fields every tenant API uses
+  fleet/            vehicles, drivers, saved routes (templates), trips; services.py plans a trip
 ```
 
 **API**
@@ -85,7 +89,24 @@ backend/   Django 5.2 LTS + Django REST Framework
 
 The heatmap is a separate request, so the routes show up as soon as they are ready.
 
-Requests are throttled per client: 300/min overall, 20/min for plans, 90/min for place search (`THROTTLE_*`). Behind a proxy, set `TRUSTED_PROXY_COUNT` so the client address is read correctly; it is 0 by default, so a forged `X-Forwarded-For` header is ignored.
+**Accounts and fleet API** (session cookie + CSRF header; see [ADR-0003](docs/adr/0003-accounts-and-tenancy.md))
+- `/api/auth/browser/v1/...`: sign-up, sign-in, email code, password reset by code, two-step verification (django-allauth, headless).
+- `GET/PATCH /api/me`: the signed-in person and their memberships (role and permissions per company). `GET /api/me/totp-qr.svg`: QR code for 2FA setup.
+- `GET/POST /api/orgs`, `PATCH /api/orgs/<id>`, `POST /api/orgs/<id>/delete` (with the exact name), `POST /api/orgs/<id>/leave`.
+- `/api/orgs/<id>/members`, `/invitations` (+ `/resend`), `POST /api/invitations/preview`, `POST /api/invitations/accept`.
+- `/api/orgs/<id>/vehicles`, `/drivers`, `/templates`, `/trips` (filters: `status`, `from`, `to`, `vehicle`, `driver`, `q`; paginated), `POST /trips/<id>/plan`.
+
+Every company-scoped URL checks the caller's membership first: someone outside the company gets 404,
+not 403, so ids of other companies' data reveal nothing.
+
+| Role | Can do |
+|---|---|
+| Owner | everything, including company settings, members and deletion |
+| Dispatcher | manage vehicles, drivers, saved routes and trips; see everything |
+| Safety officer, Viewer | read everything, change nothing |
+| Driver | see the vehicles and only the trips assigned to them |
+
+Requests are throttled per client: 300/min overall (600/min for a signed-in user), 20/min for plans, 90/min for place search, 30 invitations/hour (`THROTTLE_*`). Sign-in attempts are limited by allauth. Behind a proxy, set `TRUSTED_PROXY_COUNT` so the client address is read correctly; it is 0 by default, so a forged `X-Forwarded-For` header is ignored.
 
 ### Third-party services
 
@@ -108,6 +129,7 @@ Requirements: Python 3.12+ and Node 20+ (Docker optional).
 # backend (port 8010 is what the Vite proxy expects)
 cd backend
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python manage.py migrate
 .venv/bin/python manage.py runserver 127.0.0.1:8010
 
 # frontend (new terminal); proxies /api to 127.0.0.1:8010
@@ -117,7 +139,8 @@ npm run dev        # http://localhost:5173  (?lang=ur or ?lang=ar for right-to-l
 ```
 
 With no configuration the backend uses free public APIs, a local SQLite file and an in-process
-cache, and runs Celery tasks inline. Every setting is documented in
+cache, and runs Celery tasks inline. Emails (verification codes, password reset, invitations) are
+printed to the backend's console instead of being sent: copy the code from there when you sign up. Every setting is documented in
 [backend/.env.example](backend/.env.example).
 
 ### Full stack in Docker
@@ -127,6 +150,9 @@ cp .env.example .env
 docker compose up --build                     # http://localhost:8000: app, Celery worker, PostgreSQL + PostGIS, Redis
 docker compose --profile routing up --build   # also self-hosted Valhalla truck routing (docs/valhalla.md)
 ```
+
+The app container applies database migrations before it starts (`MIGRATE_ON_START=0` turns this
+off when a release step runs them). Emails appear in `docker compose logs app`.
 
 ### Settings
 
@@ -146,7 +172,7 @@ characters) and `DJANGO_ALLOWED_HOSTS`.
 ```bash
 cd backend
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
-.venv/bin/coverage run manage.py test routing && .venv/bin/coverage report
+.venv/bin/coverage run manage.py test && .venv/bin/coverage report   # includes the tenant isolation tests
 .venv/bin/python manage.py route_check          # live: Karachi -> Lahore, 40 t, through the configured routers
 
 cd frontend
@@ -170,12 +196,17 @@ digits, which is what drivers in all three markets read on road signs. Use logic
 The `Dockerfile` builds the React app and serves it from Django with WhiteNoise, so the site and the
 API are on one URL and no CORS setup is needed. The image runs as a non-root user and has a health check.
 
-- **Render:** push the repo, then New → Blueprint → choose the repo. `render.yaml` sets up everything.
+- **Render:** push the repo, then New → Blueprint → choose the repo. `render.yaml` sets up the app and a
+  free PostgreSQL database (Render deletes free databases after 30 days). Fill in `FRONTEND_URL` and
+  the SMTP settings so verification and invitation emails reach people.
 - **Any Docker host:**
   ```bash
   docker build -t lanecast .
   docker run -p 8000:8000 -e APP_ENV=production -e DJANGO_ALLOWED_HOSTS=your.domain -e DJANGO_SECRET_KEY=... lanecast
   ```
+
+In production the session and CSRF cookies use the `__Host-` prefix (HTTPS only, this host only).
+Set `EMAIL_BACKEND` to SMTP and `FRONTEND_URL` to the https address: `check --deploy` warns otherwise.
 
 Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument) enable error tracking.
 
@@ -190,6 +221,8 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
 - **First calibration.** The risk thresholds come from published advisories, not yet from pilot
   data. Region detection uses coarse country outlines; towns right on a border may get the
   neighbouring profile (choose it in the form).
+- **Accounts.** The sign-in email can't be changed yet, there is no social or SSO login, and a
+  saved trip is re-checked only when someone presses Re-check (automatic monitoring is Phase 3).
 - **Departure window.** Departure can be at most 5 days ahead, so the forecast covers the whole trip and the 48 h slider.
 
 ## Project docs

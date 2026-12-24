@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckpointList } from "./components/CheckpointList";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -8,15 +8,30 @@ import { tripFromQuery, tripToQuery } from "./lib/share";
 import { type Theme, useTheme } from "./lib/theme";
 import { ForecastDock } from "./components/ForecastDock";
 import { LanguageSwitcher } from "./components/LanguageSwitcher";
+import { AccountMenu, Brand, ThemeButton } from "./components/Chrome";
 import { MapView } from "./components/MapView";
 import { RiskRules } from "./components/RiskRules";
 import { RouteCard } from "./components/RouteCard";
 import { TripForm } from "./components/TripForm";
 import { api } from "./lib/api";
+import { type FleetVehicle, fleetApi } from "./lib/fleet";
+import { Link } from "./lib/Link";
+import { useSession } from "./lib/useSession";
 import { RISK, RISK_KEYS, km, routeName, shortPlace, tonnes, when } from "./lib/format";
 import { headlineText } from "./lib/risk";
 import { Swatch } from "./components/ui";
 import type { Checkpoint, Heatmap, Plan, PlanRequest } from "./types";
+
+const SaveTripDialog = lazy(() => import("./pages/fleet/SaveTripDialog"));
+
+/** The fleet vehicle a shared or fleet link names (`&vehicle=<uuid>`). */
+function vehicleFromQuery(search: string): string | null {
+  const v = new URLSearchParams(search).get("vehicle");
+  return v && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
+}
+
+const queryFor = (req: PlanRequest, vehicleId: string | null) =>
+  `${tripToQuery(req)}${vehicleId ? `&vehicle=${vehicleId}` : ""}`;
 
 function useIsNarrow() {
   const q = "(max-width: 767px)"; // Tailwind md breakpoint
@@ -40,7 +55,10 @@ interface PanelProps {
   editing: boolean;
   selectedId: string | null;
   activeCheckpoint: number | null;
-  onSubmit: (r: PlanRequest) => void;
+  onSubmit: (r: PlanRequest, vehicleId: string | null) => void;
+  /** The signed-in organization's active vehicles (null when signed out or none visible). */
+  fleet: FleetVehicle[] | null;
+  vehicleId: string | null;
   onPickDeparture: (iso: string) => void;
   onEdit: () => void;
   theme: Theme;
@@ -71,6 +89,49 @@ function CopyLink() {
   );
 }
 
+/** Save the planned trip to the fleet: shown to people who can schedule trips. */
+function SaveToFleet({ request, vehicleId }: { request: PlanRequest; vehicleId: string | null }) {
+  const { t } = useTranslation();
+  const { user, active, can } = useSession();
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  if (!user || !active || !can("trips.manage")) return null;
+  if (saved) {
+    return (
+      <Link
+        to="/fleet/trips"
+        className="whitespace-nowrap rounded-[7px] bg-sign px-3 py-1.5 font-semibold text-white hover:opacity-90"
+      >
+        {t("trip.savedOpen")}
+      </Link>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="whitespace-nowrap rounded-[7px] bg-ink px-3 py-1.5 font-semibold text-on-ink hover:opacity-90"
+      >
+        {t("trip.save")}
+      </button>
+      {open && (
+        <Suspense fallback={null}>
+          <SaveTripDialog
+            request={request}
+            vehicleId={vehicleId}
+            onClose={() => setOpen(false)}
+            onSaved={() => {
+              setOpen(false);
+              setSaved(true);
+            }}
+          />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
 const Panel = memo(function Panel(p: PanelProps) {
   const { t } = useTranslation();
   const { plan, lastRequest, busy, error, editing, selectedId } = p;
@@ -85,53 +146,11 @@ const Panel = memo(function Panel(p: PanelProps) {
   return (
     <aside className="z-[2] flex min-h-0 flex-col border-line bg-panel max-md:row-start-2 max-md:border-t md:border-e">
       <header className="flex items-center gap-3 border-b border-line px-4 py-2.5 md:px-5 md:pb-3.5 md:pt-4">
-        <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden>
-          <rect width="32" height="32" rx="7" fill="#1e2321" />
-          <path d="M7 24 L13.5 8 M25 24 L18.5 8" fill="none" stroke="#f2b632" strokeWidth="2.6" strokeLinecap="round" />
-          <path d="M16 11v3M16 18v3" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-        <div>
-          <h1 className="font-display text-[22px] font-bold leading-none tracking-[0.01em]">Lanecast</h1>
-          <p className="mt-0.5 text-[12.5px] text-muted">{t("brand.tagline")}</p>
-        </div>
+        <Brand tagline={t("brand.tagline")} />
         <div className="ms-auto flex items-center gap-2">
           <LanguageSwitcher />
-          <button
-            type="button"
-            onClick={p.onToggleTheme}
-            aria-label={p.theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
-            title={p.theme === "dark" ? t("theme.light") : t("theme.dark")}
-            className="grid size-9 place-items-center rounded-lg border border-line-2 text-ink-2 transition hover:border-ink-2 hover:text-ink"
-          >
-            {p.theme === "dark" ? (
-              <svg
-                viewBox="0 0 24 24"
-                width="17"
-                height="17"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                aria-hidden
-              >
-                <circle cx="12" cy="12" r="4.2" />
-                <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
-              </svg>
-            ) : (
-              <svg
-                viewBox="0 0 24 24"
-                width="17"
-                height="17"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinejoin="round"
-                aria-hidden
-              >
-                <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
-              </svg>
-            )}
-          </button>
+          <ThemeButton theme={p.theme} onToggle={p.onToggleTheme} />
+          <AccountMenu />
         </div>
       </header>
 
@@ -139,15 +158,17 @@ const Panel = memo(function Panel(p: PanelProps) {
         <div hidden={!showForm}>
           {/* Remount when a trip arrives from a link or a departure option, so the form shows it. */}
           <TripForm
-            key={formTrip ? tripToQuery(formTrip) : "new"}
+            key={`${formTrip ? tripToQuery(formTrip) : "new"}|${p.fleet ? "fleet" : ""}`}
             initial={formTrip}
             busy={busy}
+            fleet={p.fleet}
+            initialVehicleId={p.vehicleId}
             onSubmit={p.onSubmit}
           />
         </div>
 
         {!showForm && lastRequest && (
-          <div className="flex items-center justify-between gap-3 rounded-[10px] bg-sand px-3.5 py-3">
+          <div className="flex flex-col gap-2.5 rounded-[10px] bg-sand px-3.5 py-3">
             <div>
               <strong className="block font-display text-lg font-semibold">
                 {shortPlace(lastRequest.origin.label)}{" "}
@@ -164,7 +185,8 @@ const Panel = memo(function Panel(p: PanelProps) {
                 })}
               </span>
             </div>
-            <div className="flex shrink-0 gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
+              <SaveToFleet request={lastRequest} vehicleId={p.vehicleId} />
               <CopyLink />
               <button
                 type="button"
@@ -266,6 +288,25 @@ const Panel = memo(function Panel(p: PanelProps) {
   );
 });
 
+/** Active vehicles of the signed-in organization, for the planner's vehicle picker. */
+function useFleetVehicles(): FleetVehicle[] | null {
+  const { active, can } = useSession();
+  const orgId = active?.organization.id;
+  const allowed = can("vehicles.view");
+  const [state, setState] = useState<{ org: string; vehicles: FleetVehicle[] } | null>(null);
+  useEffect(() => {
+    if (!orgId || !allowed) return;
+    const ctrl = new AbortController();
+    fleetApi.vehicles.list(orgId, "?active=true", ctrl.signal).then(
+      (vehicles) => setState({ org: orgId, vehicles }),
+      () => undefined, // the planner works without the picker
+    );
+    return () => ctrl.abort();
+  }, [orgId, allowed]);
+  // Never offer another organization's vehicles after a switch or sign-out.
+  return allowed && state && state.org === orgId ? state.vehicles : null;
+}
+
 export default function App() {
   const { t } = useTranslation();
   const [theme, toggleTheme] = useTheme();
@@ -287,8 +328,10 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const inflight = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<PlanRequest | null>(null);
+  const [vehicleId, setVehicleId] = useState<string | null>(() => vehicleFromQuery(window.location.search));
+  const fleet = useFleetVehicles();
 
-  const submit = useCallback(async (req: PlanRequest) => {
+  const submit = useCallback(async (req: PlanRequest, vehicle: string | null = null) => {
     inflight.current?.abort();
     const ctrl = new AbortController();
     inflight.current = ctrl;
@@ -300,7 +343,8 @@ export default function App() {
       const result = await api.plan(req, ctrl.signal);
       setPlan(result);
       setLastRequest(req);
-      window.history.replaceState(null, "", tripToQuery(req));
+      setVehicleId(vehicle);
+      window.history.replaceState(null, "", queryFor(req, vehicle));
       setSelectedId(result.recommendation.route_id ?? result.recommendation.ranking[0] ?? null);
       setEditing(false);
       setHour(0);
@@ -336,15 +380,17 @@ export default function App() {
   // Open straight into a trip when the URL carries one (shared link).
   useEffect(() => {
     const trip = tripFromQuery(window.location.search);
-    if (trip) submit(trip);
+    if (trip) submit(trip, vehicleFromQuery(window.location.search));
   }, [submit]);
 
   const lastRequestRef = useRef(lastRequest);
   lastRequestRef.current = lastRequest;
+  const vehicleIdRef = useRef(vehicleId);
+  vehicleIdRef.current = vehicleId;
   const onPickDeparture = useCallback(
     (iso: string) => {
       const last = lastRequestRef.current;
-      if (last) submit({ ...last, departure: iso });
+      if (last) submit({ ...last, departure: iso }, vehicleIdRef.current);
     },
     [submit],
   );
@@ -369,6 +415,8 @@ export default function App() {
         selectedId={selectedId}
         activeCheckpoint={activeCheckpoint}
         onSubmit={submit}
+        fleet={fleet}
+        vehicleId={vehicleId}
         onPickDeparture={onPickDeparture}
         onEdit={onEdit}
         theme={theme}

@@ -1,0 +1,47 @@
+"""Roles and what each may do inside an organization.
+
+Every API view names the one permission it needs; roles are only ever
+checked through `Membership.has()`, so this table is the single source of truth.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from django.db import models
+
+
+class Role(models.TextChoices):
+    OWNER = "owner", "Owner"
+    DISPATCHER = "dispatcher", "Dispatcher"
+    SAFETY = "safety", "Safety"
+    DRIVER = "driver", "Driver"
+    VIEWER = "viewer", "Viewer"
+
+
+class Perm(StrEnum):
+    ORG_MANAGE = "org.manage"  # rename, default region, delete
+    MEMBERS_VIEW = "members.view"
+    MEMBERS_MANAGE = "members.manage"  # invite, change roles, remove
+    VEHICLES_VIEW = "vehicles.view"
+    DRIVERS_VIEW = "drivers.view"  # names and phone numbers: personal data
+    FLEET_MANAGE = "fleet.manage"  # vehicles and drivers
+    TRIPS_VIEW_ALL = "trips.view_all"  # every trip and template
+    TRIPS_VIEW_OWN = "trips.view_own"  # trips assigned to the member as a driver
+    TRIPS_MANAGE = "trips.manage"  # create, edit, plan, templates
+
+
+_READ_ALL = frozenset({Perm.MEMBERS_VIEW, Perm.VEHICLES_VIEW, Perm.DRIVERS_VIEW, Perm.TRIPS_VIEW_ALL})
+
+ROLE_PERMS: dict[str, frozenset[Perm]] = {
+    Role.OWNER: frozenset(Perm),
+    Role.DISPATCHER: _READ_ALL | {Perm.FLEET_MANAGE, Perm.TRIPS_MANAGE},
+    # Safety reads everything today; trip approvals arrive with Phase 4.
+    Role.SAFETY: _READ_ALL,
+    Role.VIEWER: _READ_ALL,
+    Role.DRIVER: frozenset({Perm.VEHICLES_VIEW, Perm.TRIPS_VIEW_OWN}),
+}
+
+
+def perms_for(role: str) -> frozenset[Perm]:
+    return ROLE_PERMS.get(role, frozenset())

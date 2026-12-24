@@ -14,6 +14,11 @@ def spa(request):
 
 
 urlpatterns = [
+    # Sign-up, login, email codes, password reset and 2FA (allauth, headless): /api/auth/browser/v1/...
+    path("api/auth/", include("allauth.headless.urls")),
+    path("api/", include("accounts.urls")),
+    path("api/", include("orgs.urls")),
+    path("api/", include("fleet.urls")),
     path("api/", include("routing.urls")),
     re_path(r"^(?!api/).*$", spa),
 ]

@@ -30,3 +30,7 @@ SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 from config.observability import init_sentry  # noqa: E402
 
 init_sentry(SENTRY_DSN, environment=APP_ENV, release=APP_VERSION, traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE)
+
+# __Host- cookies: browsers only accept them over HTTPS, for this exact host, on path /.
+SESSION_COOKIE_NAME = "__Host-lc_session"
+CSRF_COOKIE_NAME = "__Host-lc_csrf"
