@@ -1,4 +1,4 @@
-"""Platform-wide road data, managed by Lanecast staff in the admin (not per company)."""
+"""Platform-wide road data and risk calibration, managed by Lanecast staff in the admin (not per company)."""
 
 from __future__ import annotations
 
@@ -8,10 +8,13 @@ from datetime import datetime
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
+from django.db.models.signals import post_delete, post_save
+from django.dispatch import receiver
 from django.utils import timezone
 
+from . import calibration, regions
 from .closures import MAX_RADIUS_KM, Closure
 
 
@@ -78,3 +81,46 @@ class RoadClosure(models.Model):
             starts_at=self.starts_at,
             ends_at=self.ends_at,
         )
+
+
+class RegionCalibration(models.Model):
+    """Staff-tuned risk thresholds for one region, over the defaults in regions.py.
+
+    `thresholds` holds only what differs, e.g. {"visibility": {"high": 400}}. The admin
+    records who changed what (Django's admin history), and `reason` says why.
+    """
+
+    region = models.CharField(
+        max_length=8, unique=True, choices=[(code, p.name) for code, p in regions.PROFILES.items()]
+    )
+    thresholds = models.JSONField(default=dict, blank=True)
+    truck_max_kmh = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(calibration.TRUCK_KMH[0]), MaxValueValidator(calibration.TRUCK_KMH[1])],
+        help_text="Empty: the region's default.",
+    )
+    reason = models.CharField(
+        max_length=300, help_text='Why the change, e.g. "Pilot: NHMP closes M-2 below 300 m, not 200 m."'
+    )
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["region"]
+        verbose_name = "region calibration"
+
+    def __str__(self) -> str:
+        return f"Calibration for {regions.get(self.region).name}"
+
+    def clean(self) -> None:
+        try:
+            calibration.apply(regions.get(self.region), self.thresholds, self.truck_max_kmh)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from None
+
+
+@receiver([post_save, post_delete], sender=RegionCalibration)
+def _calibration_changed(**kwargs) -> None:
+    # Signals, not save()/delete(): the admin's bulk delete skips the model's own methods.
+    transaction.on_commit(calibration.invalidate)

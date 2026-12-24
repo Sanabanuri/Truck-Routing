@@ -1,7 +1,16 @@
 """Local development."""
 
 from .base import *  # noqa: F403
-from .base import ALLOWED_HOSTS, APP_ENV, APP_VERSION, CELERY_BROKER_URL, SENTRY_DSN, SENTRY_TRACES_SAMPLE_RATE
+from .base import (
+    ALLOWED_HOSTS,
+    APP_ENV,
+    APP_VERSION,
+    CELERY_BROKER_URL,
+    DATA_DIR,
+    SENTRY_DSN,
+    SENTRY_TRACES_SAMPLE_RATE,
+    WEBPUSH_VAPID_PRIVATE_KEY,
+)
 from .env import env_bool, env_list, env_str
 
 DEBUG = env_bool("DJANGO_DEBUG", True)
@@ -27,3 +36,21 @@ BILLING_BANK_DETAILS = (
 
 # A local superuser can open the admin without setting up an authenticator first.
 ADMIN_REQUIRE_MFA = env_bool("ADMIN_REQUIRE_MFA", False)
+
+
+def _dev_push_key() -> str:
+    """A push key made once per machine and kept next to the dev database (git-ignored)."""
+    path = DATA_DIR / "dev-webpush.key"
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        from alerts.push import new_private_key
+
+        key = new_private_key()
+        path.touch(mode=0o600)
+        path.write_text(key)
+        return key
+
+
+# Browser notifications work out of the box locally. Production sets WEBPUSH_VAPID_PRIVATE_KEY.
+WEBPUSH_VAPID_PRIVATE_KEY = WEBPUSH_VAPID_PRIVATE_KEY or _dev_push_key()

@@ -10,7 +10,9 @@ from .env import env_bool, env_float, env_int, env_list, env_str
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # backend/
 
+# development, test, loadtest, staging or production (checked at startup: see lanecast.E001).
 APP_ENV = env_str("APP_ENV", "development")
+APP_ENVS = ("development", "test", "loadtest", "staging", "production")
 APP_VERSION = env_str("APP_VERSION", "0.1.0-dev")
 
 SECRET_KEY = env_str("DJANGO_SECRET_KEY")
@@ -43,6 +45,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "config.middleware.NoIndexOutsideProduction",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.gzip.GZipMiddleware",  # plan + heatmap payloads compress ~8x
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -137,6 +140,7 @@ REST_FRAMEWORK = {
         "checkout": env_str("THROTTLE_CHECKOUT", "20/hour"),
         "webhook": env_str("THROTTLE_WEBHOOK", "120/min"),
         "export": env_str("THROTTLE_EXPORT", "6/hour"),
+        "push": env_str("THROTTLE_PUSH", "30/hour"),
     },
     "DEFAULT_PAGINATION_CLASS": "orgs.pagination.Pagination",
     "PAGE_SIZE": 25,
@@ -294,6 +298,11 @@ WHATSAPP_PHONE_NUMBER_ID = env_str("WHATSAPP_PHONE_NUMBER_ID")
 WHATSAPP_ACCESS_TOKEN = env_str("WHATSAPP_ACCESS_TOKEN")
 WHATSAPP_TEMPLATE_RISK = env_str("WHATSAPP_TEMPLATE_RISK", "lanecast_risk_alert")
 WHATSAPP_TEMPLATE_EASED = env_str("WHATSAPP_TEMPLATE_EASED", "lanecast_risk_eased")
+
+# Browser push notifications (alerts/push.py). Off until a VAPID key is set: `manage.py webpush_keys`
+# makes one. Keep it stable: a new key makes every browser subscribe again.
+WEBPUSH_VAPID_PRIVATE_KEY = env_str("WEBPUSH_VAPID_PRIVATE_KEY")
+WEBPUSH_CONTACT = env_str("WEBPUSH_CONTACT")  # mailto: or https: URL push services can reach; default FRONTEND_URL
 
 HTTP_USER_AGENT = env_str("HTTP_USER_AGENT", "lanecast/0.1 (weather-aware truck routing)")
 

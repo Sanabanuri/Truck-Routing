@@ -53,3 +53,19 @@ def factors(names: list[str], lang: str = "en") -> str:
     words = FACTORS.get(lang, FACTORS["en"])
     sep = "، " if lang in {"ur", "ar"} else ", "
     return sep.join(words.get(n, n) for n in names) or NONE.get(lang, NONE["en"])
+
+
+# Browser notifications: a title and a one-line body in the language the device asked for.
+PUSH_ROSE = {"en": "Risk up to {level}", "ur": "خطرہ بڑھ کر {level} ہو گیا", "ar": "ارتفع الخطر إلى {level}"}
+PUSH_EASED = {"en": "Risk eased to {level}", "ur": "خطرہ کم ہو کر {level} ہو گیا", "ar": "انخفض الخطر إلى {level}"}
+PUSH_TEST = {
+    "en": ("Notifications are on", "Lanecast will tell you here when the weather risk on a trip changes."),
+    "ur": ("اطلاعات آن ہیں", "کسی سفر پر موسم کا خطرہ بدلنے پر Lanecast آپ کو یہاں بتائے گا۔"),
+    "ar": ("الإشعارات مفعّلة", "سينبّهك Lanecast هنا عندما يتغيّر خطر الطقس على رحلة."),
+}
+RTL = {"ur", "ar"}
+
+
+def push_title(rose: bool, value: int, lang: str = "en") -> str:
+    words = PUSH_ROSE if rose else PUSH_EASED
+    return words.get(lang, words["en"]).format(level=level(value, lang))

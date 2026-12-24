@@ -85,7 +85,7 @@ class PlanApi(TestCase):
         self.assertEqual(r.json()["detail"], "Routing down")
 
 
-class HeatmapApi(SimpleTestCase):
+class HeatmapApi(TestCase):
     def setUp(self):
         cache.clear()
 
@@ -112,7 +112,7 @@ class HeatmapApi(SimpleTestCase):
         self.assertEqual(self.post(corridors=[line] * 6).status_code, 400)
 
 
-class RegionsApi(SimpleTestCase):
+class RegionsApi(TestCase):
     def test_lists_profiles(self):
         data = self.client.get("/api/regions").json()
         self.assertEqual(data["default"], "intl")

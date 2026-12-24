@@ -19,15 +19,32 @@ export function LogoMark({ size = 28 }: { size?: number }) {
   );
 }
 
+/** The server names a non-production deployment in the page (see backend config/urls.py). */
+const STAGING = document.querySelector('meta[name="lanecast-env"]')?.getAttribute("content") === "staging";
+
 export function Brand({ tagline }: { tagline?: string }) {
+  const { t } = useTranslation();
   return (
-    <Link to="/" className="flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-accent">
-      <LogoMark />
-      <span>
-        <span className="block font-display text-[19px] font-semibold leading-none">Lanecast</span>
-        {tagline && <span className="mt-0.5 block text-[12.5px] text-muted">{tagline}</span>}
-      </span>
-    </Link>
+    <span className="flex items-center gap-2.5">
+      <Link to="/" className="flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-accent">
+        <LogoMark />
+        <span>
+          <span className="block font-display text-[19px] font-semibold leading-none">Lanecast</span>
+          {tagline && (
+            // On a phone the staging badge takes the tagline's room.
+            <span className={`mt-0.5 text-[12.5px] text-muted ${STAGING ? "hidden sm:block" : "block"}`}>{tagline}</span>
+          )}
+        </span>
+      </Link>
+      {STAGING && (
+        <span
+          title={t("env.stagingHint")}
+          className="rounded-full border border-amber/40 bg-amber-soft px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-ink-2"
+        >
+          {t("env.staging")}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -110,7 +127,7 @@ export function AccountMenu() {
     return (
       <Link
         to={`/login${next}`}
-        className="inline-flex h-8 items-center rounded-full bg-accent px-4 text-[13.5px] font-medium text-white transition hover:bg-accent-hover"
+        className="inline-flex h-8 items-center whitespace-nowrap rounded-full bg-accent px-4 text-[13.5px] font-medium text-white transition hover:bg-accent-hover"
       >
         {t("auth.signIn")}
       </Link>

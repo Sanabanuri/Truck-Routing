@@ -30,3 +30,26 @@ def whatsapp_settings(app_configs, **kwargs):
             )
         ]
     return []
+
+
+@register()
+def webpush_settings(app_configs, **kwargs):
+    from . import push
+
+    errors = []
+    if settings.WEBPUSH_VAPID_PRIVATE_KEY and not push.enabled():
+        errors.append(
+            Error(
+                "WEBPUSH_VAPID_PRIVATE_KEY is not a valid P-256 private key.",
+                hint="Make one with `python manage.py webpush_keys`.",
+                id="alerts.E003",
+            )
+        )
+    contact = settings.WEBPUSH_CONTACT
+    if contact and not contact.startswith(("mailto:", "https://")):
+        errors.append(
+            Error(
+                "WEBPUSH_CONTACT must be a mailto: or https: URL.", hint="e.g. mailto:ops@example.com", id="alerts.E004"
+            )
+        )
+    return errors

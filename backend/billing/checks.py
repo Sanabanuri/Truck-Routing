@@ -6,10 +6,11 @@ from django.core.checks import Error, Warning, register
 def billing_settings(app_configs, **kwargs):
     problems = []
     live = not settings.DEBUG and settings.APP_ENV != "test"
-    if live and "sandbox" in settings.BILLING_GATEWAYS:
+    # Staging may use the sandbox, so the whole checkout can be tried there; production never.
+    if live and settings.APP_ENV != "staging" and "sandbox" in settings.BILLING_GATEWAYS:
         problems.append(
             Error(
-                "The sandbox payment gateway is on outside development: anyone could mark invoices paid.",
+                "The sandbox payment gateway is on outside development and staging: anyone could mark invoices paid.",
                 hint="Remove sandbox from BILLING_GATEWAYS.",
                 id="billing.E001",
             )

@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, production]  # Render deploys staging from main and production from production, after CI
 
 concurrency:
   group: ci-${{ github.ref }}

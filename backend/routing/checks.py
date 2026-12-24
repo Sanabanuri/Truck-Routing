@@ -40,6 +40,15 @@ def provider_settings(app_configs, **kwargs):
                 id="routing.E004",
             )
         )
+    if settings.APP_ENV not in settings.APP_ENVS:
+        # A typo ("prod", "Production") would quietly switch off the rules that only production applies.
+        problems.append(
+            Error(
+                f"Unknown APP_ENV {settings.APP_ENV!r}.",
+                hint=f"Use one of: {', '.join(settings.APP_ENVS)}.",
+                id="lanecast.E001",
+            )
+        )
     stubbed = "stub" in settings.ROUTING_PROVIDERS or settings.WEATHER_PROVIDER == "stub"
     if stubbed and not settings.DEBUG and settings.APP_ENV not in {"test", "loadtest"}:
         problems.append(

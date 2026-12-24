@@ -1,0 +1,58 @@
+# Staging on Render: New > Blueprint > pick this repo > Blueprint path: deploy/render-staging.yaml
+# A production-like copy with its own database, deployed from `main` once GitHub CI passes.
+# Production (render.yaml) deploys from the `production` branch, so a change reaches customers
+# only after someone has tried it here. See docs/staging.md.
+databases:
+  - name: lanecast-staging-db
+    plan: free  # Render deletes free databases after 30 days: fine for staging, re-create when it goes
+    databaseName: lanecast
+    user: lanecast
+
+services:
+  - type: web
+    name: lanecast-staging
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: checksPass  # deploy only after the commit's GitHub checks pass
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: staging  # badge in the app, noindex header, sandbox payments allowed
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ".onrender.com"
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: lanecast-staging-db
+          property: connectionString
+      - key: FRONTEND_URL  # this service's https URL, e.g. https://lanecast-staging.onrender.com
+        sync: false
+      - key: ADMIN_URL  # an unlisted path, different from production's
+        sync: false
+      # Pretend card payments, so the whole checkout can be tried; never set on production.
+      - key: BILLING_GATEWAYS
+        value: sandbox,bank_transfer
+      - key: BILLING_SANDBOX_SECRET
+        generateValue: true
+      - key: BILLING_BANK_DETAILS
+        value: "Staging only - do not transfer money"
+      - key: WEBPUSH_VAPID_PRIVATE_KEY  # its own key: `python manage.py webpush_keys`
+        sync: false
+      - key: SIGNUP_OPEN
+        value: "true"  # testers sign up themselves; set false once the pilot team has accounts
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: SENTRY_DSN  # the same Sentry project works: events carry environment=staging
+        sync: false

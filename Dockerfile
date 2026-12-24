@@ -32,7 +32,11 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8000\")}/api/health', timeout=4)"
 # Shell form so ${PORT} (set by Render and other platforms) expands; exec so gunicorn receives signals.
+# Each worker takes only as many connections as it has threads, so a burst waits in the shared backlog
+# for whichever worker is free instead of queueing behind one busy worker. Size GUNICORN_WORKERS to the
+# CPU cores: a trip plan costs about 0.25 s of CPU (see "Load test" in the README).
 # Migrations run before the web server starts (one instance; set MIGRATE_ON_START=0 when a
 # separate release step runs them). The worker overrides this command and never migrates.
 CMD if [ "${MIGRATE_ON_START:-1}" = "1" ]; then python manage.py migrate --noinput; fi \
-    && exec gunicorn config.wsgi --bind 0.0.0.0:${PORT} --workers ${GUNICORN_WORKERS:-2} --threads 4 --timeout 90 --access-logfile -
+    && exec gunicorn config.wsgi --bind 0.0.0.0:${PORT} --workers ${GUNICORN_WORKERS:-2} \
+       --threads ${GUNICORN_THREADS:-4} --worker-connections ${GUNICORN_THREADS:-4} --timeout 90 --access-logfile -

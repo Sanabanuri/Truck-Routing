@@ -25,11 +25,12 @@ from billing.plans import Feature
 from fleet.models import Trip
 from fleet.services import plan_trip
 from orgs.models import Membership, Organization
+from orgs.roles import Role
 from routing.providers import ProviderError
 from routing.risk import Risk
 
-from . import texts, whatsapp
-from .models import Alert, AlertPreference, Delivery
+from . import push, texts, whatsapp
+from .models import Alert, AlertPreference, Delivery, PushSubscription
 from .services import RECHECK_EVERY, due_trips
 
 log = logging.getLogger(__name__)
@@ -111,9 +112,19 @@ def deliver_alert(alert_id: str) -> int:
             organization_id=alert.organization_id, user_id__in=alert.notifications.values("user_id")
         )
     }
+    with_devices = (
+        set(PushSubscription.objects.filter(user_id__in=memberships).values_list("user_id", flat=True))
+        if push.enabled()
+        else set()
+    )
     for user_id, membership in memberships.items():
-        if membership.user.is_active and _wants_email(alert, AlertPreference.for_membership(membership)):
+        if not membership.user.is_active:
+            continue
+        pref = AlertPreference.for_membership(membership)
+        if _wants_email(alert, pref):
             Delivery.objects.get_or_create(alert=alert, channel=Delivery.Channel.EMAIL, user_id=user_id)
+        if pref.push and user_id in with_devices:
+            Delivery.objects.get_or_create(alert=alert, channel=Delivery.Channel.PUSH, user_id=user_id)
 
     driver = alert.trip.driver
     serious = alert.level_to >= Risk.HIGH or alert.kind == Alert.Kind.RISK_EASED
@@ -200,6 +211,50 @@ def _whatsapp(delivery: Delivery) -> str:
     )
 
 
+def push_message(alert: Alert, lang: str, url: str) -> dict:
+    """The notification a browser shows: title, one line of detail, and where a tap leads."""
+    trip, rose = alert.trip, alert.kind == Alert.Kind.RISK_ROSE
+    detail = [_route(trip), _where(alert.watch, lang)]
+    if rose:
+        detail.append(texts.factors(alert.watch.get("factors", []), lang))
+    return {
+        "title": texts.push_title(rose, alert.level_to, lang),
+        "body": " · ".join(part for part in detail if part),
+        "url": url,
+        "tag": f"trip-{trip.pk}",  # a newer alert on the same trip replaces the older one on screen
+        "lang": lang,
+        "dir": "rtl" if lang in texts.RTL else "ltr",
+        "urgent": alert.severity == Alert.Severity.CRITICAL,
+    }
+
+
+def _push(delivery: Delivery) -> int:
+    """Send to every device the person turned notifications on. Returns how many took it."""
+    alert = delivery.alert
+    role = (
+        Membership.objects.filter(organization_id=alert.organization_id, user_id=delivery.user_id)
+        .values_list("role", flat=True)
+        .first()
+    )
+    url = "/driver" if role == Role.DRIVER else "/fleet/alerts"
+    urgency = "high" if alert.kind == Alert.Kind.RISK_ROSE and alert.level_to >= Risk.HIGH else "normal"
+    sent, retry = 0, False
+    for sub in PushSubscription.objects.filter(user_id=delivery.user_id):
+        target = push.Target(sub.endpoint, sub.p256dh, sub.auth)
+        try:
+            push.send(target, push_message(alert, sub.language, url), urgency=urgency, topic=alert.trip_id.hex)
+        except push.Gone:
+            sub.delete()  # turned off or expired on that device: forget it
+        except push.PushError as exc:
+            retry = retry or exc.transient
+        else:
+            sent += 1
+            PushSubscription.objects.filter(pk=sub.pk).update(last_sent_at=timezone.now())
+    if sent:
+        return sent
+    raise push.PushError("no device took it", transient=retry)
+
+
 @shared_task(name="alerts.send_delivery", bind=True, max_retries=MAX_SEND_ATTEMPTS - 1)
 def send_delivery(self, delivery_id: int) -> str:
     # One sender at a time per delivery, so a re-queued copy can't send the message twice.
@@ -215,7 +270,8 @@ def send_delivery(self, delivery_id: int) -> str:
 def _send(task, delivery_id: int) -> str:
     with transaction.atomic():
         delivery = (
-            Delivery.objects.select_for_update()
+            # Lock only the delivery: PostgreSQL refuses FOR UPDATE on the nullable side of a join.
+            Delivery.objects.select_for_update(of=("self",))
             .select_related("alert__trip", "alert__organization", "user", "driver")
             .filter(pk=delivery_id, status=Delivery.Status.PENDING)
             .first()
@@ -229,11 +285,13 @@ def _send(task, delivery_id: int) -> str:
     try:
         if delivery.channel == Delivery.Channel.EMAIL:
             _email(delivery)
+        elif delivery.channel == Delivery.Channel.PUSH:
+            delivery.provider_id = f"{_push(delivery)} device(s)"
         else:
             delivery.provider_id = _whatsapp(delivery)
     except (SMTPException, OSError) as exc:
         error = type(exc).__name__
-    except whatsapp.WhatsAppError as exc:
+    except (whatsapp.WhatsAppError, push.PushError) as exc:
         error, transient = str(exc), exc.transient
     else:
         delivery.status, delivery.sent_at, delivery.error = Delivery.Status.SENT, timezone.now(), ""

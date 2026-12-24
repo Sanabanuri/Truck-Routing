@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { AccountMenu, Brand } from "../components/Chrome";
 import { Notice } from "../components/kit";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
+import { PushControl } from "../components/PushControl";
 import { Lane, Spinner } from "../components/ui";
 import { levelKey, watchText } from "../lib/alerts";
 import { type Trip, fleetApi } from "../lib/fleet";
@@ -272,6 +273,7 @@ export function DriverPage() {
 
         <div className="mt-5 flex flex-col gap-4">
           {offlineSince && <Notice>{t("driverApp.offline", { when: ago(offlineSince) })}</Notice>}
+          {active && allowed && !offlineSince && <PushControl variant="driver" />}
           {error && <Notice tone="error">{error}</Notice>}
           {status === "ready" && user && !active && <Notice>{t("driverApp.noFleet")}</Notice>}
           {active && !allowed && <Notice>{t("driverApp.notDriver")}</Notice>}

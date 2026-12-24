@@ -73,6 +73,13 @@ def get(url: str, *, deadline_s: float, params: dict | None = None, max_bytes: i
 
 
 def post(
-    url: str, *, deadline_s: float, json: Any = None, headers: dict | None = None, max_bytes: int = MAX_BYTES
+    url: str,
+    *,
+    deadline_s: float,
+    json: Any = None,
+    data: bytes | None = None,
+    headers: dict | None = None,
+    max_bytes: int = MAX_BYTES,
 ) -> Reply:
-    return _fetch("POST", url, deadline_s, max_bytes, headers=headers, json=json)
+    """POST a JSON body (`json`) or raw bytes (`data`)."""
+    return _fetch("POST", url, deadline_s, max_bytes, headers=headers, json=json, data=data)

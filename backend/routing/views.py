@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from . import closures, heatmap, planner, regions
+from . import calibration, closures, heatmap, planner, regions
 from .providers import ProviderError, geocode, registry
 from .serializers import HeatmapSerializer, LocationQuerySerializer, PlanSerializer
 
@@ -27,7 +27,7 @@ class GeocodeThrottle(UserRateThrottle):
 
 
 def _region(code: str | None, origin: tuple[float, float]) -> regions.RiskProfile:
-    return regions.get(code) if code else regions.detect(origin)
+    return calibration.resolve(regions.get(code) if code else regions.detect(origin))
 
 
 def provider_error_response(exc: ProviderError) -> Response:
@@ -81,7 +81,8 @@ def health(request):
 @permission_classes([AllowAny])
 def regions_view(request):
     """Region profiles for the client, and the one detected at ?lat=&lon= when given."""
-    body = {"default": regions.DEFAULT.code, "profiles": [p.as_dict() for p in regions.PROFILES.values()]}
+    profiles = [calibration.resolve(p).as_dict() for p in regions.PROFILES.values()]
+    body = {"default": regions.DEFAULT.code, "profiles": profiles}
     if "lat" in request.query_params or "lon" in request.query_params:
         q = LocationQuerySerializer(data=request.query_params)
         q.is_valid(raise_exception=True)

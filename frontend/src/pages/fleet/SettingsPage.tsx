@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Card, Notice, PageHeader, SelectField, TextField } from "../../components/kit";
 import { ApiError } from "../../lib/api";
 import { APPROVAL_FROM, type AlertSettings, type ApprovalFrom, fleetApi } from "../../lib/fleet";
+import { PushControl } from "../../components/PushControl";
 import { Toggle } from "../../components/ui";
 import { levelKey } from "../../lib/alerts";
 import { REGION_CODES } from "../../lib/regions";
@@ -202,7 +203,7 @@ function DangerZone() {
   );
 }
 
-/** The signed-in member's own alert email settings in this organization. */
+/** The signed-in member's own alert settings in this organization: email, and notifications on this device. */
 function AlertSettingsForm() {
   const { t } = useTranslation();
   const { active } = useSession();
@@ -261,6 +262,16 @@ function AlertSettingsForm() {
           </SelectField>
         </div>
       )}
+      <div className="mt-5 border-t border-line pt-5">
+        <PushControl />
+        {value && (
+          <div className="mt-4">
+            <Toggle checked={value.push} onChange={(on) => save({ ...value, push: on })}>
+              {t("push.companyToggle")}
+            </Toggle>
+          </div>
+        )}
+      </div>
     </Card>
   );
 }

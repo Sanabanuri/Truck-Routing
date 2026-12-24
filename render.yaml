@@ -1,4 +1,6 @@
-# Render blueprint: New > Blueprint > pick this repo.
+# Render blueprint for production: New > Blueprint > pick this repo.
+# It deploys the `production` branch once GitHub CI passes. Staging (deploy/render-staging.yaml)
+# deploys `main`; promote a tested commit with docs/staging.md.
 # Accounts need a database: this uses Render's free PostgreSQL, which Render deletes after
 # 30 days unless upgraded. Fine for demos; use a paid database before real customers.
 # No Redis on the free plan: Celery tasks (invitation and alert emails) run inline in the web process,
@@ -16,6 +18,8 @@ services:
     name: lanecast
     runtime: docker
     plan: free
+    branch: production
+    autoDeployTrigger: checksPass  # deploy only after the commit's GitHub checks pass
     healthCheckPath: /api/health
     envVars:
       - key: APP_ENV
@@ -35,6 +39,10 @@ services:
       - key: ADMIN_URL  # an unlisted path for the staff admin, e.g. ops-7f3k2/ (not admin/)
         sync: false
       - key: BILLING_BANK_DETAILS  # account title, IBAN and bank for bank-transfer invoices
+        sync: false
+      - key: WEBPUSH_VAPID_PRIVATE_KEY  # browser notifications: `python manage.py webpush_keys`; keep it stable
+        sync: false
+      - key: WEBPUSH_CONTACT  # mailto: address push services can reach, e.g. mailto:ops@your.domain
         sync: false
       - key: SIGNUP_OPEN
         value: "true"  # false = invitation-only (create the first owner account before closing it)

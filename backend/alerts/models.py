@@ -75,6 +75,7 @@ class Delivery(models.Model):
     class Channel(models.TextChoices):
         EMAIL = "email", "Email"
         WHATSAPP = "whatsapp", "WhatsApp"
+        PUSH = "push", "Browser push"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -118,6 +119,8 @@ class AlertPreference(models.Model):
 
     membership = models.OneToOneField(Membership, on_delete=models.CASCADE, related_name="alert_preference")
     email = models.BooleanField(default=True)
+    # Push to the browsers and phones where this person turned notifications on.
+    push = models.BooleanField(default=True)
     # Email only when the risk reaches this level (or eases from it).
     email_level = models.PositiveSmallIntegerField(choices=LEVEL_CHOICES[1:], default=int(Risk.HIGH))
     updated_at = models.DateTimeField(auto_now=True)
@@ -132,3 +135,32 @@ class AlertPreference(models.Model):
             return membership.alert_preference
         except cls.DoesNotExist:
             return cls(membership=membership)
+
+
+class PushSubscription(models.Model):
+    """A browser or installed app where a person turned notifications on.
+
+    It belongs to the person, not a company: the same phone hears about every
+    company they work with, subject to each membership's `AlertPreference.push`.
+    """
+
+    class Language(models.TextChoices):
+        EN = "en", "English"
+        UR = "ur", "Urdu"
+        AR = "ar", "Arabic"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_subscriptions")
+    # The push service's URL for this browser. It acts as a secret, so it is never shown back in full.
+    endpoint = models.CharField(max_length=1024, unique=True)
+    p256dh = models.CharField(max_length=100)
+    auth = models.CharField(max_length=32)
+    language = models.CharField(max_length=2, choices=Language.choices, default=Language.EN)
+    device = models.CharField(max_length=60, blank=True)  # e.g. "Chrome on Android", to tell devices apart
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"push for user {self.user_id} ({self.device or 'browser'})"

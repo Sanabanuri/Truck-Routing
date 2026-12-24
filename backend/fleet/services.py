@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
-from routing import closures, planner, regions
+from routing import calibration, closures, planner, regions
 from routing.risk import Risk
 from routing.serializers import MAX_DAYS_AHEAD
 
@@ -113,7 +113,7 @@ def request_for(trip: Trip) -> planner.TripRequest:
         departure=trip.departure,
         vehicle=trip.vehicle.profile(),
         interval_km=float(trip.interval_km),
-        profile=regions.get(trip.region) if trip.region else regions.detect(origin),
+        profile=calibration.resolve(regions.get(trip.region) if trip.region else regions.detect(origin)),
         rest_stops=trip.rest_stops,
         closures=closures.for_trip(origin, (trip.destination_lon, trip.destination_lat), trip.departure),
     )

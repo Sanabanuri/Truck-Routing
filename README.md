@@ -15,7 +15,7 @@ Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It
 6. The routes are ranked: no No Travel kilometres, then fewest Severe km, then fewest High km, then lowest average risk, then shortest time. The app says why the top route won and why each other route lost.
 7. The same routes are re-scored for departures over the next 48 h, and the app suggests the safest time to leave.
 8. The map shows the routes, every checkpoint (weather on hover), rest stops, a tag per route and a weather heatmap over the corridor. A 0–48 h slider drives the heatmap and moves a truck marker along the route.
-9. Saved trips are **watched**: every hour the trips leaving within 48 h, and those on the road, are re-planned on the latest forecast. When the risk on the road ahead changes, the team gets an alert in the app and by email, and the driver on WhatsApp ([ADR-0004](docs/adr/0004-trip-monitoring-and-alerts.md)).
+9. Saved trips are **watched**: every hour the trips leaving within 48 h, and those on the road, are re-planned on the latest forecast. When the risk on the road ahead changes, the team gets an alert in the app, by email and as a browser notification on the devices where they turned them on, and the driver on WhatsApp and their phone ([ADR-0004](docs/adr/0004-trip-monitoring-and-alerts.md), [ADR-0007](docs/adr/0007-push-calibration-staging.md)).
 10. Drivers have their own screen (`/driver`, installable on a phone): their trips, the risk ahead in plain words, and big Start / Arrived buttons. It still shows the last trip list without signal.
 11. Operations ([ADR-0005](docs/adr/0005-operations.md)):
     - **Overview**: today's counts, the risk ahead across the fleet, and a map with one dot per active trip, placed where its worst weather is, plus road closures.
@@ -127,7 +127,8 @@ The heatmap is a separate request, so the routes show up as soon as they are rea
 - `GET /api/orgs/<id>/export`: everything the company has stored, as one JSON file (owners; logged and throttled).
 - A request the plan doesn't allow gets `402` with `{"code": "plan_limit", "limit" | "feature", "plan"}`.
 - `GET /api/closures`: road closures in force now or in the next two days (public, for the maps).
-- `GET /api/orgs/<id>/alerts` (`?unread=1`; paginated), `GET /alerts/unread-count`, `POST /alerts/<n>/read`, `POST /alerts/read-all`: the caller's own notifications. `GET/PATCH /api/orgs/<id>/alert-settings`: whether, and from which level, alerts also come by email.
+- `GET /api/orgs/<id>/alerts` (`?unread=1`; paginated), `GET /alerts/unread-count`, `POST /alerts/<n>/read`, `POST /alerts/read-all`: the caller's own notifications. `GET/PATCH /api/orgs/<id>/alert-settings`: whether, and from which level, alerts also come by email, and whether they come as browser notifications.
+- `GET /api/push/config`: whether this server sends browser notifications, and its public (VAPID) key. `GET/POST /api/push/subscriptions`: the caller's devices; a browser subscribes, or refreshes its keys, with what `PushManager.subscribe()` returns. `DELETE /push/subscriptions/<id>` removes one; `POST /push/subscriptions/<id>/test` sends it a sample. Only known push services (Google, Mozilla, Apple, Microsoft) are accepted as addresses, so the server can't be pointed elsewhere.
 
 Every company-scoped URL checks the caller's membership first: someone outside the company gets 404,
 not 403, so ids of other companies' data reveal nothing.
@@ -216,6 +217,17 @@ payment keeps the plan. `FEATURES_OFF=whatsapp,reports` switches a feature off f
 company, staff use the admin: plan, trial end and feature overrides under Subscriptions, and "Mark as
 paid" for bank transfers under Invoices.
 
+**Browser notifications.** Set `WEBPUSH_VAPID_PRIVATE_KEY` (make one with
+`python manage.py webpush_keys`) and `WEBPUSH_CONTACT` (`mailto:` or `https:`). Keep the key stable:
+a new one makes every browser turn notifications on again. Development makes its own key in
+`backend/data/`. On iPhone and iPad, notifications need the app added to the Home Screen (iOS 16.4+).
+
+**Risk calibration.** Staff tune a region's thresholds in the admin under *Region calibrations*: one
+field per factor and level, the default shown under each, and a reason for every change. Plans made
+after saving use the new values; deleting the calibration returns to the defaults in
+`routing/regions.py`. Values outside a plausible range, or that break the order from Moderate to
+No travel, are refused.
+
 ### Quality checks
 
 ```bash
@@ -271,7 +283,9 @@ API are on one URL and no CORS setup is needed. The image runs as a non-root use
 
 - **Render:** push the repo, then New → Blueprint → choose the repo. `render.yaml` sets up the app and a
   free PostgreSQL database (Render deletes free databases after 30 days). Fill in `FRONTEND_URL` and
-  the SMTP settings so verification and invitation emails reach people.
+  the SMTP settings so verification and invitation emails reach people. Staging is a second blueprint,
+  `deploy/render-staging.yaml`: `main` deploys to staging and the `production` branch to production,
+  each only after CI passes. See [docs/staging.md](docs/staging.md) for setup, releases and rollback.
 - **Any Docker host:**
   ```bash
   docker build -t lanecast .
@@ -298,11 +312,10 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
 - **Monitoring needs a scheduler.** The hourly re-check runs from Celery beat (the `beat` service in
   Docker). Where there is none, such as Render's free plan, schedule `python manage.py recheck_trips`
   as a cron job; without either, trips are re-checked only when someone presses Re-check.
-- **Alerts.** No browser push notifications yet, alert emails are in English only, and the morning
-  corridor digest is not built. Drivers are told of changes on WhatsApp only.
+- **Alerts.** Alert emails are in English only (WhatsApp and browser notifications follow the
+  reader's language), and the morning corridor digest is not built.
 - **Operations.** Not built yet: the public REST API with API keys and webhooks, city truck time-window
-  rules, fuel stations and rest areas from OSM, PDF reports, editing region thresholds in the admin,
-  incident reports from drivers, and notifying the safety officer when a trip starts waiting (they see
+  rules, fuel stations and rest areas from OSM, PDF reports, incident reports from drivers, and notifying the safety officer when a trip starts waiting (they see
   it on the overview). Closures show on the overview map and the route cards, not yet on the planner map.
 - **Billing.** No card gateway is integrated yet. Safepay, PayFast, JazzCash or Easypaisa, and Tap
   or PayTabs in the Gulf, each need a merchant account; each adds one class in `billing/gateways/`. Trucks
@@ -317,4 +330,5 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
 - [docs/adr/](docs/adr/): architecture decisions
 - [docs/valhalla.md](docs/valhalla.md): running self-hosted truck routing
 - [docs/whatsapp.md](docs/whatsapp.md): WhatsApp alerts for drivers
+- [docs/staging.md](docs/staging.md): staging, releases and rollback
 - [.github/pull_request_template.md](.github/pull_request_template.md): PR checklist

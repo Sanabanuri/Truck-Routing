@@ -12,5 +12,6 @@ a later decision supersedes an earlier one with a new record.
 | [0004](0004-trip-monitoring-and-alerts.md) | Hourly trip monitoring and change-based alerts | Accepted |
 | [0005](0005-operations.md) | Operations: activity log, safety approval, road closures, staff admin | Accepted |
 | [0006](0006-plans-and-billing.md) | Plans, usage limits and billing behind a gateway interface | Accepted |
+| [0007](0007-push-calibration-staging.md) | Browser push, staff risk calibration and a staging environment | Accepted |
 
 New record: copy the structure of 0001 and use the next number.

@@ -32,7 +32,8 @@ def send_invitation(invitation_id: str) -> bool:
     """
     with transaction.atomic():
         inv = (
-            Invitation.objects.select_for_update()
+            # Lock only the invitation: PostgreSQL refuses FOR UPDATE on the nullable side of a join.
+            Invitation.objects.select_for_update(of=("self",))
             .select_related("organization", "invited_by")
             .filter(pk=invitation_id, accepted_at__isnull=True)
             .first()

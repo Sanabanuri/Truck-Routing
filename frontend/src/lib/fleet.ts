@@ -394,6 +394,8 @@ export interface AlertSettings {
   email: boolean;
   /** Email when the risk reaches this level, 1 (moderate) to 4 (no travel). */
   email_level: number;
+  /** Notifications on the devices where this person turned them on. */
+  push: boolean;
 }
 
 export interface RouteClosure {

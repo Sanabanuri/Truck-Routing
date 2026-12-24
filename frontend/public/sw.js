@@ -65,3 +65,53 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") event.respondWith(page(request));
   else if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) event.respondWith(file(request));
 });
+
+/*
+ * Push notifications (backend alerts/push.py). The server encrypts each message to this
+ * browser; here it is shown, and a tap brings Lanecast forward at the page the message
+ * names. Only paths on this site are followed, so a message can't send anyone elsewhere.
+ */
+function sitePath(value) {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : "/";
+}
+
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data ? event.data.json() : {};
+  } catch {
+    message = {};
+  }
+  const text = (value) => (typeof value === "string" ? value.slice(0, 300) : "");
+  const tag = text(message.tag);
+  event.waitUntil(
+    self.registration.showNotification(text(message.title) || "Lanecast", {
+      body: text(message.body),
+      tag: tag || undefined,
+      renotify: Boolean(tag), // a newer alert on the same trip replaces the old one, and still sounds
+      requireInteraction: message.urgent === true,
+      lang: text(message.lang) || undefined,
+      dir: message.dir === "rtl" ? "rtl" : "auto",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      data: { url: sitePath(message.url) },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(sitePath(event.notification.data?.url), self.location.origin).href;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const open = windows.find((w) => new URL(w.url).origin === self.location.origin);
+      if (open) {
+        await open.focus();
+        if (open.url !== target && "navigate" in open) await open.navigate(target).catch(() => {});
+        return;
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
+});

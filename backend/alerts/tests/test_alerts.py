@@ -319,9 +319,12 @@ class Api(Base):
         self.assertIsNone(n.read_at)
 
     def test_alert_settings(self):
-        self.assertEqual(self.client.get(self.url("/alert-settings")).json(), {"email": True, "email_level": 2})
+        defaults = {"email": True, "email_level": 2, "push": True}
+        self.assertEqual(self.client.get(self.url("/alert-settings")).json(), defaults)
         resp = self.client.patch(self.url("/alert-settings"), {"email_level": 3}, content_type="application/json")
-        self.assertEqual(resp.json(), {"email": True, "email_level": 3})
+        self.assertEqual(resp.json(), {**defaults, "email_level": 3})
+        resp = self.client.patch(self.url("/alert-settings"), {"push": False}, content_type="application/json")
+        self.assertEqual(resp.json(), {**defaults, "email_level": 3, "push": False})
         for bad in ({"email_level": 0}, {"email_level": 9}, {"email": "maybe"}):
             resp = self.client.patch(self.url("/alert-settings"), bad, content_type="application/json")
             self.assertEqual(resp.status_code, 400, bad)
