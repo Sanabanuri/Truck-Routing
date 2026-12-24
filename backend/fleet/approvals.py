@@ -37,13 +37,21 @@ def reset(trip: Trip) -> None:
     )
 
 
+def threshold(org) -> int:
+    """The level that needs a sign-off, or 0: off, or not on the company's plan."""
+    from billing import services as billing
+    from billing.plans import Feature
+
+    return org.approval_from if org.approval_from and billing.enabled(org, Feature.APPROVALS) else 0
+
+
 def after_plan(trip: Trip) -> None:
     """Update the trip's approval state from its fresh summary (the caller saves FIELDS)."""
     if trip.status != Trip.Status.PLANNED:
         return
-    threshold = trip.organization.approval_from
+    threshold_ = threshold(trip.organization)
     level = risk_ahead(trip)
-    if not threshold or level is None or level < threshold:
+    if not threshold_ or level is None or level < threshold_:
         if trip.approval == A.PENDING:
             reset(trip)  # no longer needed; a decision already taken stays on record
         return
@@ -56,7 +64,7 @@ def after_plan(trip: Trip) -> None:
 
 def start_blocker(trip: Trip) -> str | None:
     """Why this trip may not start yet, or None."""
-    if not trip.organization.approval_from:
+    if not threshold(trip.organization):
         return None
     if trip.summary is None:
         return "Plan this trip before it starts: your company checks the risk of every trip."

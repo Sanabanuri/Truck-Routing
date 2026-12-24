@@ -35,7 +35,11 @@ def create_organization(user, *, name: str, region: str, approval_from: int = 0)
         if owned >= settings.MAX_OWNED_ORGS:
             raise ValidationError({"detail": f"You can own at most {settings.MAX_OWNED_ORGS} organizations."})
         org = Organization.objects.create(name=name, region=region, approval_from=approval_from, created_by=user)
-        return Membership.objects.create(organization=org, user=user, role=Role.OWNER)
+        membership = Membership.objects.create(organization=org, user=user, role=Role.OWNER)
+        from billing.services import subscription_for  # billing builds on orgs
+
+        subscription_for(org)  # every new company starts on a trial
+        return membership
 
 
 def _lock_org(org_id) -> None:
@@ -75,9 +79,16 @@ def invite(org: Organization, *, email: str, role: str, by) -> Invitation:
     if Membership.objects.filter(organization=org, user__email__iexact=email).exists():
         raise ValidationError({"email": "This person is already a member."})
     expires = timezone.now() + timedelta(days=settings.INVITATION_TTL_DAYS)
+    from billing import services as billing
+    from billing.plans import Feature, Limit
+
+    if role == Role.DRIVER:
+        billing.require(org, Feature.DRIVER_APP)
     with transaction.atomic():
         open_invites = Invitation.objects.select_for_update().filter(accepted_at__isnull=True)
         inv = open_invites.filter(organization=org, email=email).first()
+        if inv is None or inv.is_expired:
+            billing.check(org, Limit.MEMBERS, lock=True)  # a re-invite takes no new place
         if inv is None:
             inv = Invitation.objects.create(organization=org, email=email, role=role, invited_by=by, expires_at=expires)
         else:  # re-inviting refreshes the role, the expiry and (when mailed) the link
@@ -110,6 +121,13 @@ def accept(token: str, user) -> Membership:
         if inv.email != user.email.lower():
             # A forwarded link must not let someone else join.
             raise PermissionDenied(f"This invitation was sent to {inv.email}. Sign in with that address to accept it.")
+        existing = Membership.objects.filter(organization_id=inv.organization_id, user=user).first()
+        if existing is None:
+            from billing import services as billing
+            from billing.plans import Limit
+
+            # The open invitation already holds a place; joining only turns it into a member.
+            billing.check(inv.organization, Limit.MEMBERS, adding=0, lock=True)
         membership, _ = Membership.objects.get_or_create(
             organization_id=inv.organization_id, user=user, defaults={"role": inv.role}
         )

@@ -33,7 +33,11 @@ class InviteThrottle(UserRateThrottle):
 
 
 def _memberships(user):
-    return Membership.objects.filter(user=user).select_related("organization").order_by("organization__name")
+    return (
+        Membership.objects.filter(user=user)
+        .select_related("organization", "organization__subscription")
+        .order_by("organization__name")
+    )
 
 
 @ensure_csrf_cookie  # the React app's first call: it also hands the browser its CSRF cookie
@@ -79,6 +83,11 @@ class OrganizationDetailView(OrgScopedMixin, APIView):
     def patch(self, request, org_id):
         s = OrganizationSerializer(self.org, data=request.data, partial=True)
         s.is_valid(raise_exception=True)
+        if s.validated_data.get("approval_from") and s.validated_data["approval_from"] != self.org.approval_from:
+            from billing import services as billing
+            from billing.plans import Feature
+
+            billing.require(self.org, Feature.APPROVALS)
         fields = ("name", "region", "approval_from")
         before = snapshot(self.org, fields)
         s.save()

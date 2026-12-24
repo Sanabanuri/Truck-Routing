@@ -14,15 +14,19 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from audit.mixins import AuditedMixin
+from audit.services import record
+from billing import services as billing
+from billing.plans import Feature, Limit
 from orgs.roles import Perm
 from orgs.tenancy import OrgScopedMixin, OrgScopedViewSet
 from routing.providers import ProviderError
 from routing.views import PlanThrottle, provider_error_response
 
-from . import approvals, overview, reports, services
+from . import approvals, export, overview, reports, services
 from .models import Driver, Trip, TripTemplate, Vehicle
 from .serializers import (
     ApprovalSerializer,
@@ -58,6 +62,18 @@ class VehicleViewSet(AuditedMixin, OrgScopedViewSet):
 
     def get_queryset(self):
         return _active_filter(super().get_queryset(), self.request)
+
+    def create_extra(self) -> dict:
+        billing.check(self.org, Limit.VEHICLES, lock=True)  # runs inside the create's transaction
+        return {}
+
+    def perform_update(self, serializer) -> None:
+        if serializer.validated_data.get("is_active") and not serializer.instance.is_active:
+            with transaction.atomic():  # bringing one back from the archive
+                billing.check(self.org, Limit.VEHICLES, lock=True)
+                super().perform_update(serializer)
+            return
+        super().perform_update(serializer)
 
     def delete_instance(self, instance: Vehicle) -> None:
         try:
@@ -176,10 +192,12 @@ class TripViewSet(AuditedMixin, OrgScopedViewSet):
     def plan(self, request, org_id, pk=None):
         """Plan the saved trip on the server; stores a summary and returns the full plan."""
         trip = self.get_object()
+        billing.check(self.org, Limit.TRIP_PLANS)
         try:
             result = services.plan_trip(trip)
         except ProviderError as exc:
             return provider_error_response(exc)
+        billing.count(self.org, Limit.TRIP_PLANS)
         return Response({"trip": self.get_serializer(trip).data, "plan": result})
 
     # The two steps a driver takes from the road. Anything else stays with dispatch.
@@ -266,6 +284,7 @@ class OverviewView(OrgScopedMixin, APIView):
 
 
 def _report_trips(view, request):
+    billing.require(view.org, Feature.REPORTS)
     tz = overview.zone(request.query_params.get("tz"))
     start, end, lo, hi = reports.period(request.query_params, tz, timezone.now().astimezone(tz).date())
     trips = Trip.objects.filter(organization=view.org, departure__gte=lo, departure__lt=hi)
@@ -295,3 +314,21 @@ class ReportCsvView(OrgScopedMixin, APIView):
         response["Content-Disposition"] = f'attachment; filename="lanecast-trips-{start}-to-{end}.csv"'
         response["Cache-Control"] = "no-store"
         return response
+
+
+class ExportThrottle(UserRateThrottle):
+    scope = "export"  # the whole company in one response: heavy, and rarely needed
+
+
+class ExportView(OrgScopedMixin, APIView):
+    """GET: a JSON file of everything the company has stored with us. Owners only."""
+
+    read_perm = Perm.ORG_MANAGE
+    write_perm = Perm.ORG_MANAGE
+    throttle_classes = [ExportThrottle]
+
+    def get(self, request, org_id):
+        data = export.build(self.org, {"request": request, "org": self.org, "membership": self.membership})
+        record(self.org, "company.exported", target=self.org, request=request)
+        stamp = timezone.now().strftime("%Y%m%d")
+        return Response(data, headers={"Content-Disposition": f'attachment; filename="lanecast-export-{stamp}.json"'})

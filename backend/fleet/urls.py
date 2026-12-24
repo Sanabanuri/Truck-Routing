@@ -16,4 +16,5 @@ urlpatterns = [
     re_path(rf"^{ORG}/overview$", views.OverviewView.as_view()),
     re_path(rf"^{ORG}/reports/summary$", views.ReportSummaryView.as_view()),
     re_path(rf"^{ORG}/reports/trips\.csv$", views.ReportCsvView.as_view()),
+    re_path(rf"^{ORG}/export$", views.ExportView.as_view()),
 ]

@@ -23,6 +23,12 @@ Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It
     - **Safety approval**: a company can require an owner or safety officer to sign off trips facing High (or Severe) risk. The trip can't start until then; a refusal needs a reason.
     - **Activity log**: who changed what (trips, vehicles, drivers, routes, team, settings), read-only, with phone numbers and emails noted as "changed" but never copied.
     - **Reports**: trips, distance and distance at High risk or worse over a period, and a CSV of every trip.
+12. Plans and billing ([ADR-0006](docs/adr/0006-plans-and-billing.md)):
+    - **Plans**: Free, Starter and Business are priced per active truck a month in the company's currency (PKR, AED or SAR). Enterprise is agreed directly. New companies get a 14-day Business trial.
+    - **Limits and features**: each plan limits active vehicles, people and trip plans a month, and switches features on (alerts and monitoring, driver app, WhatsApp, safety approval, reports, activity log). The server enforces them with HTTP 402, and the app explains them in the reader's language.
+    - **Billing page** (owners): the plan, usage meters, plans side by side, checkout and invoices. Payment is by bank transfer (staff mark it paid in the admin) or, in development, a sandbox card whose signed webhook runs the real settlement code.
+    - **Getting started**: a checklist on the overview for a new company: add a vehicle and a driver, plan a trip, invite the team.
+    - **Your data**: owners download everything the company has stored as JSON. Old alerts, activity and gateway messages are purged daily (`RETENTION_*`).
 
 ## Risk profiles (`backend/routing/regions.py`, `backend/routing/risk.py`)
 
@@ -116,6 +122,10 @@ The heatmap is a separate request, so the routes show up as soon as they are rea
 - `GET /api/orgs/<id>/overview?tz=`: counts, risk ahead, lists and map pins for the trips on the road or leaving within 48 h.
 - `GET /api/orgs/<id>/activity` (`?type=trip|vehicle|driver|route|member|invitation|company`, `?target=`; paginated): the activity log (owners and safety officers).
 - `GET /api/orgs/<id>/reports/summary` and `/reports/trips.csv` (`?from=YYYY-MM-DD&to=&tz=`, at most 366 days): trips by departure date. Cells that a spreadsheet would run as a formula are escaped.
+- `GET /api/orgs/<id>/billing`: plan, state, usage, plans with prices in the company's currency, payment methods and invoices (owners). `POST /billing/checkout` `{plan, gateway}` makes an invoice and returns how to pay it; `POST /billing/cancel` stops renewal; `POST /billing/invoices/<number>/sandbox-pay` pays with the development sandbox.
+- `POST /api/billing/webhooks/<gateway>`: payment notifications, verified by the gateway's signature (no session, no CSRF), applied once per event id.
+- `GET /api/orgs/<id>/export`: everything the company has stored, as one JSON file (owners; logged and throttled).
+- A request the plan doesn't allow gets `402` with `{"code": "plan_limit", "limit" | "feature", "plan"}`.
 - `GET /api/closures`: road closures in force now or in the next two days (public, for the maps).
 - `GET /api/orgs/<id>/alerts` (`?unread=1`; paginated), `GET /alerts/unread-count`, `POST /alerts/<n>/read`, `POST /alerts/read-all`: the caller's own notifications. `GET/PATCH /api/orgs/<id>/alert-settings`: whether, and from which level, alerts also come by email.
 
@@ -124,7 +134,7 @@ not 403, so ids of other companies' data reveal nothing.
 
 | Role | Can do |
 |---|---|
-| Owner | everything, including company settings, members, deletion, safety approval and the activity log |
+| Owner | everything, including company settings, members, deletion, safety approval, the activity log, billing and the data export |
 | Dispatcher | manage vehicles, drivers, saved routes and trips; see everything except the activity log |
 | Safety officer | read everything, the activity log included; approve or refuse high-risk trips |
 | Viewer | read trips, the fleet and reports; change nothing |
@@ -199,6 +209,13 @@ dev) only once two-step verification is set up. Sign-in happens on the app's own
 same throttling and 2FA apply; there is no separate admin password form. Make the first staff account
 with `python manage.py createsuperuser`, then turn on 2FA for it under Account.
 
+**Plans and billing.** `BILLING_GATEWAYS` lists the payment methods offered (`bank_transfer`; `sandbox`
+in development only, refused elsewhere by `billing.E001`). Set `BILLING_BANK_DETAILS` to the account
+transfers go to. `BILLING_TRIAL_DAYS` (14) and `BILLING_GRACE_DAYS` (7) set the trial and how long a late
+payment keeps the plan. `FEATURES_OFF=whatsapp,reports` switches a feature off for every company. Per
+company, staff use the admin: plan, trial end and feature overrides under Subscriptions, and "Mark as
+paid" for bank transfers under Invoices.
+
 ### Quality checks
 
 ```bash
@@ -206,13 +223,37 @@ cd backend
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/coverage run manage.py test && .venv/bin/coverage report   # includes the tenant isolation tests
 .venv/bin/python manage.py route_check          # live: Karachi -> Lahore, 40 t, through the configured routers
+.venv/bin/pip-audit -r requirements.txt         # known vulnerabilities in the backend's dependencies
 
 cd frontend
 npm run lint && npm run build                   # build runs the TypeScript compiler first
 ```
 
 GitHub Actions runs the same checks on every pull request, plus tests on PostgreSQL + PostGIS,
-`check --deploy` against production settings, `npm audit` and a Docker image smoke test.
+`check --deploy` against production settings, `pip-audit`, `npm audit` and a Docker image smoke test.
+
+**Load test.** It measures this app under many plans at once without loading the free public services.
+Start a server with the stub providers, then send the plans:
+
+```bash
+cd backend
+APP_ENV=loadtest DJANGO_DEBUG=false ROUTING_PROVIDERS=stub WEATHER_PROVIDER=stub THROTTLE_PLAN=100000/min \
+  .venv/bin/gunicorn config.wsgi --bind 127.0.0.1:8020 --workers 4 --threads 4
+APP_ENV=loadtest .venv/bin/python manage.py loadtest_plans --url http://127.0.0.1:8020 --count 100
+```
+
+The command creates a throwaway company, signs in as its owner, sends every plan at once, prints
+p50, p95 and max, and deletes the company. Both processes must use the same database.
+
+Measured on a 12-core laptop with stub latency at 300 ms:
+
+| Setup | Result | p95 |
+|---|---|---|
+| SQLite, 2 workers × 4 threads | 100/100 | 13.7 s |
+| SQLite in WAL mode, 4 workers × 4 threads | 100/100 | 9.6 s |
+
+A plan costs about 0.24 s of CPU. With SQLite, throughput stops at its single writer. The release
+gate (p95 under 8 s) is meant for PostgreSQL: run the same test against `docker compose`.
 
 ## Languages
 
@@ -263,6 +304,12 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
   rules, fuel stations and rest areas from OSM, PDF reports, editing region thresholds in the admin,
   incident reports from drivers, and notifying the safety officer when a trip starts waiting (they see
   it on the overview). Closures show on the overview map and the route cards, not yet on the planner map.
+- **Billing.** No card gateway is integrated yet. Safepay, PayFast, JazzCash or Easypaisa, and Tap
+  or PayTabs in the Gulf, each need a merchant account; each adds one class in `billing/gateways/`. Trucks
+  are billed at checkout, so trucks added mid-period aren't charged until the next payment; build a
+  true-up before self-serve card payments. No tax (GST/VAT) calculation, PDF invoices or automatic
+  renewal yet: renewing is a new checkout. The help centre, terms of service and privacy policy are
+  still to be written, and there has been no external penetration test.
 - **Departure window.** Departure can be at most 5 days ahead, so the forecast covers the whole trip and the 48 h slider.
 
 ## Project docs

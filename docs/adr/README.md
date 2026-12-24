@@ -11,5 +11,6 @@ a later decision supersedes an earlier one with a new record.
 | [0003](0003-accounts-and-tenancy.md) | Accounts with django-allauth, and company tenancy by row | Accepted |
 | [0004](0004-trip-monitoring-and-alerts.md) | Hourly trip monitoring and change-based alerts | Accepted |
 | [0005](0005-operations.md) | Operations: activity log, safety approval, road closures, staff admin | Accepted |
+| [0006](0006-plans-and-billing.md) | Plans, usage limits and billing behind a gateway interface | Accepted |
 
 New record: copy the structure of 0001 and use the next number.

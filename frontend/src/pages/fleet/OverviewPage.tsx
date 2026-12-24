@@ -4,7 +4,7 @@ import { Badge, Notice, PageHeader, SkeletonRows } from "../../components/kit";
 import { Lane, Swatch } from "../../components/ui";
 import { api } from "../../lib/api";
 import { levelKey, watchText } from "../../lib/alerts";
-import { type MapPin, type Overview, type Trip, fleetApi } from "../../lib/fleet";
+import { type MapPin, type Overview, type Perm, SETUP_STEPS, type SetupStep, type Trip, fleetApi } from "../../lib/fleet";
 import { BROWSER_TZ, RISK, RISK_KEYS, UNKNOWN_COLOR, dayLabel, clock, shortPlace } from "../../lib/format";
 import { Link } from "../../lib/Link";
 import { navigate } from "../../lib/router";
@@ -43,6 +43,76 @@ function Stat({ value, label, href, tone }: { value: number; label: string; href
     </Link>
   ) : (
     <div className={cls}>{body}</div>
+  );
+}
+
+const SETUP: Record<SetupStep, { href: string; perm: Perm }> = {
+  vehicle: { href: "/fleet/vehicles", perm: "fleet.manage" },
+  driver: { href: "/fleet/drivers", perm: "fleet.manage" },
+  trip: { href: "/fleet/trips", perm: "trips.manage" },
+  team: { href: "/fleet/members", perm: "members.manage" },
+};
+
+/** The first four things a new company does, until they're done. */
+function GetStarted({ done }: { done: Overview["setup"] }) {
+  const { t } = useTranslation();
+  const { can } = useSession();
+  const steps = SETUP_STEPS.filter((s) => can(SETUP[s].perm));
+  const count = steps.filter((s) => done[s]).length;
+  if (steps.length === 0 || count === steps.length) return null;
+  return (
+    <section className="rounded-2xl border border-line bg-card shadow-card">
+      <div className="flex items-baseline justify-between gap-3 px-5 pt-4">
+        <h2 className="text-[15px] font-semibold">{t("setup.title")}</h2>
+        <span className="text-[12.5px] tabular-nums text-muted">
+          {t("setup.progress", { done: count, total: steps.length })}
+        </span>
+      </div>
+      <ol className="mt-2 pb-2">
+        {steps.map((s) => (
+          <li key={s}>
+            <Link
+              to={SETUP[s].href}
+              className="group flex items-center gap-3 px-5 py-2.5 transition hover:bg-hover"
+              aria-label={`${t(`setup.${s}.title`)}${done[s] ? ` (${t("setup.done")})` : ""}`}
+            >
+              <span
+                aria-hidden
+                className={`grid size-5 shrink-0 place-items-center rounded-full ${
+                  done[s] ? "bg-sign text-white" : "border-[1.5px] border-line-2"
+                }`}
+              >
+                {done[s] && (
+                  <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.4">
+                    <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className={`block text-[14px] font-medium ${done[s] ? "text-muted line-through" : ""}`}>
+                  {t(`setup.${s}.title`)}
+                </span>
+                {!done[s] && <span className="block text-[12.5px] text-muted">{t(`setup.${s}.body`)}</span>}
+              </span>
+              {!done[s] && (
+<svg
+                  viewBox="0 0 16 16"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  aria-hidden
+                  className="shrink-0 text-muted transition group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5"
+                >
+                  <path d="M6 3.5l4.5 4.5L6 12.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -187,6 +257,7 @@ export function OverviewPage() {
       {!data && !overview.error && <SkeletonRows rows={5} />}
       {data && (
         <div className="flex flex-col gap-5">
+          <GetStarted done={data.setup} />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat value={data.counts.on_road} label={t("overview.onRoad")} href="/fleet/trips?status=in_progress" />
             <Stat value={data.counts.leaving_today} label={t("overview.leavingToday")} />

@@ -33,6 +33,7 @@ class Perm(StrEnum):
     TRIPS_APPROVE = "trips.approve"  # sign off high-risk trips before they start
     AUDIT_VIEW = "audit.view"  # the company's activity log
     REPORTS_VIEW = "reports.view"  # summaries and exports of every trip
+    BILLING_MANAGE = "billing.manage"  # the plan, invoices and payment (owners only)
 
 
 _READ_ALL = frozenset(

@@ -17,7 +17,71 @@ export type Perm =
   | "trips.drive"
   | "trips.approve"
   | "audit.view"
-  | "reports.view";
+  | "reports.view"
+  | "billing.manage";
+
+/** What a plan switches on, beyond planning trips. */
+export type Feature = "alerts" | "driver_app" | "whatsapp" | "approvals" | "reports" | "audit";
+export const FEATURES: Feature[] = ["alerts", "driver_app", "whatsapp", "approvals", "reports", "audit"];
+export type PlanCode = "free" | "starter" | "business" | "enterprise";
+export type LimitKind = "vehicles" | "members" | "trip_plans";
+export const LIMITS: LimitKind[] = ["vehicles", "trip_plans", "members"];
+/** trial: on its free trial. grace: a payment is late, the plan still works. expired: back on Free. */
+export type PlanState = "trial" | "active" | "grace" | "expired";
+export type Currency = "PKR" | "AED" | "SAR" | "USD";
+
+export interface PlanPrice {
+  currency: Currency;
+  unit_amount: number | null; // per truck per month, minor units
+  quantity: number; // trucks billed
+  amount: number | null;
+}
+
+export interface PlanInfo {
+  code: PlanCode;
+  name: string;
+  limits: Record<LimitKind, number | null>;
+  features: Feature[];
+  self_serve: boolean;
+  price: PlanPrice | null;
+}
+
+export interface Invoice {
+  number: string;
+  plan: PlanCode;
+  quantity: number;
+  unit_amount: number;
+  amount: number;
+  currency: Currency;
+  period_start: string;
+  period_end: string;
+  status: "open" | "paid" | "void";
+  gateway: string;
+  created_at: string;
+  paid_at: string | null;
+}
+
+export interface Billing {
+  subscription: {
+    plan: PlanCode;
+    effective_plan: PlanCode;
+    status: "trialing" | "active" | "cancelled";
+    state: PlanState;
+    trial_ends_at: string | null;
+    current_period_end: string | null;
+  };
+  currency: Currency;
+  usage: Record<LimitKind, { used: number; limit: number | null }>;
+  features: Feature[];
+  plans: PlanInfo[];
+  gateways: Array<{ code: string; name: string }>;
+  invoices: Invoice[];
+}
+
+export interface CheckoutResult {
+  invoice: Invoice;
+  checkout: { kind: "redirect" | "instructions" | "sandbox"; url: string; instructions: string };
+}
 
 export interface User {
   id: number;
@@ -42,6 +106,8 @@ export interface MembershipSummary {
   organization: Organization;
   role: Role;
   permissions: Perm[];
+  plan: { code: PlanCode; state: PlanState; trial_ends_at: string | null };
+  features: Feature[];
 }
 
 export interface Member {
@@ -262,6 +328,18 @@ export const fleetApi = {
       request<Trip>(`${org(orgId)}/trips/${id}/approval`, { method: "POST", body: json({ decision, note }) }),
   },
 
+  billing: {
+    get: (orgId: string, signal?: AbortSignal) => request<Billing>(`${org(orgId)}/billing`, { signal }),
+    checkout: (orgId: string, plan: PlanCode, gateway: string) =>
+      request<CheckoutResult>(`${org(orgId)}/billing/checkout`, { method: "POST", body: json({ plan, gateway }) }),
+    sandboxPay: (orgId: string, number: string) =>
+      request<{ result: string; invoice: Invoice }>(
+        `${org(orgId)}/billing/invoices/${encodeURIComponent(number)}/sandbox-pay`,
+        { method: "POST" },
+      ),
+    cancel: (orgId: string) => request<void>(`${org(orgId)}/billing/cancel`, { method: "POST" }),
+  },
+  exportUrl: (orgId: string) => apiUrl(`${org(orgId)}/export`),
   overview: (orgId: string, tz: string, signal?: AbortSignal) =>
     request<Overview>(`${org(orgId)}/overview?tz=${encodeURIComponent(tz)}`, { signal }),
   activity: (orgId: string, query: string, signal?: AbortSignal) =>
@@ -341,6 +419,9 @@ export interface MapPin {
   departure: string;
 }
 
+export type SetupStep = "vehicle" | "driver" | "trip" | "team";
+export const SETUP_STEPS: SetupStep[] = ["vehicle", "driver", "trip", "team"];
+
 export interface Overview {
   now: string;
   today: string;
@@ -357,10 +438,21 @@ export interface Overview {
   approvals: Trip[];
   map: MapPin[];
   truncated: boolean;
+  /** First steps of a new company, for the getting-started checklist. */
+  setup: Record<SetupStep, boolean>;
 }
 
-export type AuditType = "company" | "member" | "invitation" | "vehicle" | "driver" | "route" | "trip";
-export const AUDIT_TYPES: AuditType[] = ["trip", "vehicle", "driver", "route", "member", "invitation", "company"];
+export type AuditType = "company" | "member" | "invitation" | "vehicle" | "driver" | "route" | "trip" | "billing";
+export const AUDIT_TYPES: AuditType[] = [
+  "trip",
+  "vehicle",
+  "driver",
+  "route",
+  "member",
+  "invitation",
+  "company",
+  "billing",
+];
 
 export interface AuditEvent {
   id: number;

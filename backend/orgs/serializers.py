@@ -35,13 +35,26 @@ class MembershipSummarySerializer(serializers.ModelSerializer):
 
     organization = OrganizationSerializer(read_only=True)
     permissions = serializers.SerializerMethodField()
+    plan = serializers.SerializerMethodField()
+    features = serializers.SerializerMethodField()
 
     class Meta:
         model = Membership
-        fields = ["id", "organization", "role", "permissions"]
+        fields = ["id", "organization", "role", "permissions", "plan", "features"]
 
     def get_permissions(self, m: Membership) -> list[str]:
         return sorted(m.permissions)
+
+    def get_plan(self, m: Membership) -> dict:
+        from billing.services import subscription_for  # billing builds on orgs
+
+        sub = subscription_for(m.organization)
+        return {"code": sub.effective_plan().code, "state": sub.state(), "trial_ends_at": sub.trial_ends_at}
+
+    def get_features(self, m: Membership) -> list[str]:
+        from billing.services import features_of
+
+        return sorted(features_of(m.organization))
 
 
 class UserSerializer(serializers.ModelSerializer):

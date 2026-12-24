@@ -52,6 +52,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       active,
       setActive,
       can: (perm) => Boolean(active?.permissions.includes(perm)),
+      has: (feature) => Boolean(active?.features.includes(feature)),
       refresh,
     };
   }, [status, user, memberships, activeId, setActive, refresh]);

@@ -34,6 +34,8 @@ services:
         sync: false
       - key: ADMIN_URL  # an unlisted path for the staff admin, e.g. ops-7f3k2/ (not admin/)
         sync: false
+      - key: BILLING_BANK_DETAILS  # account title, IBAN and bank for bank-transfer invoices
+        sync: false
       - key: SIGNUP_OPEN
         value: "true"  # false = invitation-only (create the first owner account before closing it)
       # Outgoing mail (verification codes, password reset, invitations), e.g. Brevo or Amazon SES SMTP.

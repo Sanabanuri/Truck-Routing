@@ -20,9 +20,11 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
+from billing import services as billing
+from billing.plans import Feature
 from fleet.models import Trip
 from fleet.services import plan_trip
-from orgs.models import Membership
+from orgs.models import Membership, Organization
 from routing.providers import ProviderError
 from routing.risk import Risk
 
@@ -37,9 +39,18 @@ LOCK_S = 10 * 60
 MAX_SEND_ATTEMPTS = 4
 
 
+def due_ids() -> list[str]:
+    """Trips due for a re-check, in companies whose plan includes monitoring (at most MAX_PER_RUN)."""
+    due = due_trips()
+    # Monitoring is a plan feature: decide once per company, then let the database pick the trips.
+    companies = Organization.objects.filter(pk__in=due.values("organization_id")).select_related("subscription")
+    watched = [org.pk for org in companies if billing.enabled(org, Feature.ALERTS)]
+    return [str(pk) for pk in due.filter(organization_id__in=watched).values_list("pk", flat=True)[:MAX_PER_RUN]]
+
+
 @shared_task(name="alerts.recheck_due_trips")
 def recheck_due_trips() -> int:
-    ids = [str(pk) for pk in due_trips().values_list("pk", flat=True)[:MAX_PER_RUN]]
+    ids = due_ids()
     for trip_id in ids:
         recheck_trip.delay(trip_id)
     log.info("queued %d trip re-checks", len(ids))
@@ -74,6 +85,7 @@ def recheck_trip(trip_id: str) -> bool:
             plan_trip(trip)
         except ValidationError:  # left the forecast window since it was queued
             return False
+        billing.count(trip.organization, "rechecks")  # metered for cost, never limited: it's safety
         return True
     finally:
         cache.delete(key)
@@ -90,7 +102,7 @@ def _wants_email(alert: Alert, pref: AlertPreference) -> bool:
 @shared_task(name="alerts.deliver")
 def deliver_alert(alert_id: str) -> int:
     """Create one delivery per outside channel and recipient, then send each. Idempotent."""
-    alert = Alert.objects.select_related("trip__driver").filter(pk=alert_id).first()
+    alert = Alert.objects.select_related("trip__driver", "trip__organization").filter(pk=alert_id).first()
     if alert is None:
         return 0
     memberships = {
@@ -107,6 +119,7 @@ def deliver_alert(alert_id: str) -> int:
     serious = alert.level_to >= Risk.HIGH or alert.kind == Alert.Kind.RISK_EASED
     if (
         whatsapp.enabled()
+        and billing.enabled(alert.trip.organization, Feature.WHATSAPP)
         and serious
         and driver is not None
         and driver.is_active

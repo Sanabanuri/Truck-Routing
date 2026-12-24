@@ -13,8 +13,9 @@ import { FleetLayout } from "./FleetLayout";
 
 function OrgForm() {
   const { t } = useTranslation();
-  const { active, can, refresh } = useSession();
+  const { active, can, has, refresh } = useSession();
   const org = active!.organization;
+  const approvalsOnPlan = has("approvals");
   const [name, setName] = useState(org.name);
   const [region, setRegion] = useState<RegionCode>(org.region);
   const [approvalFrom, setApprovalFrom] = useState<ApprovalFrom>(org.approval_from ?? 0);
@@ -72,7 +73,8 @@ function OrgForm() {
             label={t("org.approvalFrom")}
             value={approvalFrom}
             onChange={(e) => setApprovalFrom(Number(e.target.value) as ApprovalFrom)}
-            hint={t("org.approvalFromHint")}
+            hint={approvalsOnPlan ? t("org.approvalFromHint") : t("billing.notOnPlanShort", { plan: t("billing.plans.business") })}
+            disabled={!approvalsOnPlan && approvalFrom === 0}
             error={error?.fields.approval_from}
             className="sm:col-span-2"
           >
@@ -92,6 +94,30 @@ function OrgForm() {
           </div>
         )}
       </form>
+    </Card>
+  );
+}
+
+/** Owners can take a copy of everything the company has stored with us. */
+function DataExport() {
+  const { t } = useTranslation();
+  const { active, can } = useSession();
+  if (!can("org.manage")) return null;
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="max-w-md">
+          <h2 className="font-display text-lg font-semibold">{t("settings.export.title")}</h2>
+          <p className="mt-1 text-[13.5px] text-muted">{t("settings.export.body")}</p>
+        </div>
+        <a
+          href={fleetApi.exportUrl(active!.organization.id)}
+          download
+          className="inline-flex h-9 items-center rounded-full border border-line-2 bg-card px-4 text-[14px] font-medium transition hover:bg-hover"
+        >
+          {t("settings.export.action")}
+        </a>
+      </div>
     </Card>
   );
 }
@@ -249,6 +275,7 @@ export function SettingsPage() {
         <div className="flex flex-col gap-5">
           <OrgForm key={active.organization.id} />
           <AlertSettingsForm key={`a-${active.organization.id}`} />
+          <DataExport key={`e-${active.organization.id}`} />
           <DangerZone key={`d-${active.organization.id}`} />
         </div>
       )}

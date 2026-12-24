@@ -205,3 +205,16 @@ export function ago(iso: string | Date, now: number = Date.now()): string {
   if (abs < 86400) return f.format(Math.round(secs / 3600), "hour");
   return f.format(Math.round(secs / 86400), "day");
 }
+
+const MINOR_UNITS: Record<string, number> = { PKR: 100, AED: 100, SAR: 100, USD: 100 };
+
+/** An amount in minor units (paisa, fils, halala, cents), e.g. "Rs 1,500" or "AED 35". */
+export function money(minor: number, currency: string): string {
+  const major = minor / (MINOR_UNITS[currency] ?? 100);
+  return new Intl.NumberFormat(locale(), {
+    style: "currency",
+    currency,
+    currencyDisplay: "narrowSymbol",
+    maximumFractionDigits: Number.isInteger(major) ? 0 : 2,
+  }).format(major);
+}

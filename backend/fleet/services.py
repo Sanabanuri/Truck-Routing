@@ -132,6 +132,9 @@ def plan_trip(trip: Trip) -> dict:
     trip.save(update_fields=["summary", "planned_at", *approvals.FIELDS, "updated_at"])
 
     from alerts.services import evaluate  # alerts builds on fleet, not the other way round
+    from billing import services as billing
+    from billing.plans import Feature
 
-    evaluate(trip, previous)
+    if billing.enabled(trip.organization, Feature.ALERTS):
+        evaluate(trip, previous)
     return result

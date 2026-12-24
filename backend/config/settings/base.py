@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "fleet",
     "alerts",
     "audit",
+    "billing",
     "routing",
 ]
 
@@ -107,6 +108,14 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # land with everyone else's on the shared free weather and routing services.
 CELERY_BEAT_SCHEDULE = {
     "recheck-trips": {"task": "alerts.recheck_due_trips", "schedule": 60 * 60.0},
+    "purge-old-data": {"task": "billing.purge_old_data", "schedule": 24 * 60 * 60.0},
+}
+
+# How long data that grows without end is kept, in days. Trips, vehicles and invoices are kept.
+RETENTION_DAYS = {
+    "alerts": env_int("RETENTION_ALERTS_DAYS", 400),
+    "activity": env_int("RETENTION_ACTIVITY_DAYS", 730),
+    "payment_events": env_int("RETENTION_PAYMENT_EVENTS_DAYS", 400),
 }
 
 REST_FRAMEWORK = {
@@ -125,6 +134,9 @@ REST_FRAMEWORK = {
         "plan": env_str("THROTTLE_PLAN", "20/min"),
         "geocode": env_str("THROTTLE_GEOCODE", "90/min"),
         "invite": env_str("THROTTLE_INVITE", "30/hour"),
+        "checkout": env_str("THROTTLE_CHECKOUT", "20/hour"),
+        "webhook": env_str("THROTTLE_WEBHOOK", "120/min"),
+        "export": env_str("THROTTLE_EXPORT", "6/hour"),
     },
     "DEFAULT_PAGINATION_CLASS": "orgs.pagination.Pagination",
     "PAGE_SIZE": 25,
@@ -237,6 +249,15 @@ HEADLESS_FRONTEND_URLS = {
 MAX_OWNED_ORGS = env_int("MAX_OWNED_ORGS", 5)
 INVITATION_TTL_DAYS = env_int("INVITATION_TTL_DAYS", 7)
 
+# --- Plans and billing (billing/plans.py holds the catalog) ---
+BILLING_TRIAL_DAYS = env_int("BILLING_TRIAL_DAYS", 14)  # new companies try Business this long
+BILLING_GRACE_DAYS = env_int("BILLING_GRACE_DAYS", 7)  # a late payment keeps the plan this long
+BILLING_GATEWAYS = env_list("BILLING_GATEWAYS", "bank_transfer")  # in the order offered
+BILLING_BANK_DETAILS = env_str("BILLING_BANK_DETAILS")  # shown with bank-transfer invoices
+BILLING_SANDBOX_SECRET = env_str("BILLING_SANDBOX_SECRET")
+# Features switched off for every company, whatever the plan (an operational kill switch).
+FEATURES_OFF = env_list("FEATURES_OFF")
+
 # --- Time and language ------------------------------------------------------
 USE_TZ = True
 TIME_ZONE = "UTC"
@@ -251,6 +272,7 @@ LOCALE_PATHS = [BASE_DIR / "locale"]
 ROUTING_PROVIDERS = env_list("ROUTING_PROVIDERS", "valhalla,osrm")
 WEATHER_PROVIDER = env_str("WEATHER_PROVIDER", "open-meteo")
 GEOCODING_PROVIDER = env_str("GEOCODING_PROVIDER", "photon")
+STUB_LATENCY_MS = env_int("STUB_LATENCY_MS", 300)  # the stub providers' delay (load tests only)
 
 # Self-hosted Valhalla (truck routing). Empty = disabled. See docs/valhalla.md.
 VALHALLA_URL = env_str("VALHALLA_URL")

@@ -25,3 +25,5 @@ ACCOUNT_RATE_LIMITS = False
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 FRONTEND_URL = "https://app.test"
 WHATSAPP_PROVIDER = ""
+BILLING_GATEWAYS = ["sandbox", "bank_transfer"]
+BILLING_SANDBOX_SECRET = "test-only-sandbox-secret"  # noqa: S105

@@ -40,6 +40,15 @@ def provider_settings(app_configs, **kwargs):
                 id="routing.E004",
             )
         )
+    stubbed = "stub" in settings.ROUTING_PROVIDERS or settings.WEATHER_PROVIDER == "stub"
+    if stubbed and not settings.DEBUG and settings.APP_ENV not in {"test", "loadtest"}:
+        problems.append(
+            Error(
+                "The stub routing or weather provider is on: plans would show made-up roads and weather.",
+                hint="It is for load tests only. Use valhalla/osrm and open-meteo.",
+                id="routing.E005",
+            )
+        )
     if (
         settings.APP_ENV == "production"
         and settings.OPEN_METEO_URL.startswith(PUBLIC_OPEN_METEO)

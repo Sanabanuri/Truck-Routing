@@ -97,4 +97,20 @@ def build(org: Organization, tz: ZoneInfo, *, now: datetime | None = None) -> di
         "approvals": list(pending.select_related("vehicle", "driver").order_by("departure")[:LIST_SIZE]),
         "map": [_pin(t) for t in active],
         "truncated": len(active) == MAX_ACTIVE,
+        "setup": setup(org),
+    }
+
+
+def setup(org: Organization) -> dict[str, bool]:
+    """The first steps of a new company, for the getting-started checklist (done once each is true)."""
+    from orgs.models import Invitation, Membership
+
+    from .models import Driver, Vehicle
+
+    return {
+        "vehicle": Vehicle.objects.filter(organization=org).exists(),
+        "driver": Driver.objects.filter(organization=org).exists(),
+        "trip": Trip.objects.filter(organization=org, summary__isnull=False).exists(),
+        "team": Membership.objects.filter(organization=org).count() > 1
+        or Invitation.objects.filter(organization=org).exists(),
     }

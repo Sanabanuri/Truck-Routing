@@ -14,10 +14,11 @@ from .base import GeocodingProvider, RoutingProvider, WeatherProvider
 from .open_meteo import OpenMeteoWeather
 from .osrm import OsrmRouter
 from .photon import PhotonGeocoder
+from .stub import StubRouter, StubWeather
 from .valhalla import ValhallaRouter
 
-ROUTING: dict[str, type[RoutingProvider]] = {cls.name: cls for cls in (ValhallaRouter, OsrmRouter)}
-WEATHER: dict[str, type[WeatherProvider]] = {cls.name: cls for cls in (OpenMeteoWeather,)}
+ROUTING: dict[str, type[RoutingProvider]] = {cls.name: cls for cls in (ValhallaRouter, OsrmRouter, StubRouter)}
+WEATHER: dict[str, type[WeatherProvider]] = {cls.name: cls for cls in (OpenMeteoWeather, StubWeather)}
 GEOCODING: dict[str, type[GeocodingProvider]] = {cls.name: cls for cls in (PhotonGeocoder,)}
 
 

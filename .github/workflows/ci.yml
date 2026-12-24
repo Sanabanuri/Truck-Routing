@@ -58,7 +58,12 @@ jobs:
           DJANGO_SECURE_HSTS_SECONDS: "31536000"
           DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: "true"
           DJANGO_SECURE_HSTS_PRELOAD: "true"
+          # A deployment picks its own unlisted admin path and states where bank transfers go.
+          ADMIN_URL: ci-ops-4x9q/
+          BILLING_BANK_DETAILS: "CI Bank · IBAN PK00 CI00 0000 0000 0000 0000"
         run: python manage.py check --deploy --fail-level WARNING
+      - name: Known vulnerabilities in dependencies
+        run: pip-audit -r requirements.txt --progress-spinner off
       - name: Missing migrations
         run: python manage.py makemigrations --check --dry-run
       - name: Tests with coverage

@@ -224,8 +224,13 @@ class Reports(Case):
         Trip.objects.filter(pk=self.trip.pk).update(driver=self.driver, status=Trip.Status.COMPLETED)
         make_trip(self.org, self.vehicle, status=Trip.Status.CANCELLED)
 
+    def window(self) -> str:
+        # The test trips leave in 6 h, which can be tomorrow in Karachi: cover both days.
+        today = timezone.now().date()
+        return f"tz=Asia/Karachi&from={today - timedelta(days=1)}&to={today + timedelta(days=2)}"
+
     def test_summary(self):
-        res = self.client.get(self.url("/reports/summary?tz=Asia/Karachi"))
+        res = self.client.get(self.url(f"/reports/summary?{self.window()}"))
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertEqual((data["trips"], data["by_status"]["completed"], data["by_status"]["cancelled"]), (2, 1, 1))
@@ -233,7 +238,7 @@ class Reports(Case):
         self.assertEqual(data["distance_km"], 375.0)
 
     def test_csv_has_every_trip_and_defuses_formulas(self):
-        res = self.client.get(self.url("/reports/trips.csv?tz=Asia/Karachi"))
+        res = self.client.get(self.url(f"/reports/trips.csv?{self.window()}"))
         self.assertEqual(res.status_code, 200)
         self.assertIn("attachment;", res["Content-Disposition"])
         body = b"".join(res.streaming_content).decode("utf-8")

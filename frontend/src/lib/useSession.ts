@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { MembershipSummary, Perm, User } from "./fleet";
+import type { Feature, MembershipSummary, Perm, User } from "./fleet";
 
 export interface SessionValue {
   status: "loading" | "ready" | "offline";
@@ -9,6 +9,8 @@ export interface SessionValue {
   active: MembershipSummary | null;
   setActive: (orgId: string) => void;
   can: (perm: Perm) => boolean;
+  /** Whether the active company's plan includes a feature. */
+  has: (feature: Feature) => boolean;
   refresh: () => Promise<void>;
 }
 
