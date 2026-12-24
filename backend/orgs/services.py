@@ -29,12 +29,12 @@ def delete_organization(org: Organization) -> None:
         org.delete()
 
 
-def create_organization(user, *, name: str, region: str) -> Membership:
+def create_organization(user, *, name: str, region: str, approval_from: int = 0) -> Membership:
     with transaction.atomic():
         owned = Membership.objects.filter(user=user, role=Role.OWNER).count()
         if owned >= settings.MAX_OWNED_ORGS:
             raise ValidationError({"detail": f"You can own at most {settings.MAX_OWNED_ORGS} organizations."})
-        org = Organization.objects.create(name=name, region=region, created_by=user)
+        org = Organization.objects.create(name=name, region=region, approval_from=approval_from, created_by=user)
         return Membership.objects.create(organization=org, user=user, role=Role.OWNER)
 
 

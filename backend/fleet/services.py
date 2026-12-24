@@ -8,10 +8,11 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
-from routing import planner, regions
+from routing import closures, planner, regions
 from routing.risk import Risk
 from routing.serializers import MAX_DAYS_AHEAD
 
+from . import approvals
 from .models import Trip
 
 # Forecasts are fetched from a day back (open_meteo.PAST_DAYS), so a trip on the
@@ -51,6 +52,8 @@ def watch(route: dict | None, now: datetime) -> dict | None:
     return {
         "level": worst["risk"]["level"],
         "km": worst["km"],
+        "lat": worst.get("lat"),
+        "lon": worst.get("lon"),
         "eta": worst["eta"],
         "tz": worst["tz"],
         "factors": factors[:3],
@@ -80,6 +83,7 @@ def summarize(plan: dict, now: datetime | None = None) -> dict:
             "max_level": route["summary"]["max_level"],
             "km_by_level": route["summary"]["km_by_level"],
             "truck_aware": route["truck_aware"],
+            "closures": route["summary"].get("closures", []),
         }
     out["best_departure"] = (
         {"departure": best["departure"], "improves_on_now": best["improves_on_now"]} if best else None
@@ -111,6 +115,7 @@ def request_for(trip: Trip) -> planner.TripRequest:
         interval_km=float(trip.interval_km),
         profile=regions.get(trip.region) if trip.region else regions.detect(origin),
         rest_stops=trip.rest_stops,
+        closures=closures.for_trip(origin, (trip.destination_lon, trip.destination_lat), trip.departure),
     )
 
 
@@ -123,7 +128,8 @@ def plan_trip(trip: Trip) -> dict:
     previous = trip.summary
     trip.summary = summarize(result)
     trip.planned_at = timezone.now()
-    trip.save(update_fields=["summary", "planned_at", "updated_at"])
+    approvals.after_plan(trip)
+    trip.save(update_fields=["summary", "planned_at", *approvals.FIELDS, "updated_at"])
 
     from alerts.services import evaluate  # alerts builds on fleet, not the other way round
 

@@ -11,8 +11,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
 from . import eta
+from .closures import Closure
 from .eta import RestPolicy
-from .geo import METERS_PER_KM, Coord, interpolate, simplify
+from .geo import METERS_PER_KM, Coord, interpolate, nearest_on_line, simplify
 from .providers import routes as route_service
 from .providers import weather
 from .providers.base import Hourly, RawRoute, VehicleProfile
@@ -38,6 +39,7 @@ class TripRequest:
     interval_km: float
     profile: RiskProfile
     rest_stops: bool = True
+    closures: tuple[Closure, ...] = ()  # in force around the trip; see closures.active_near
 
     @property
     def gross_t(self) -> float:
@@ -98,6 +100,13 @@ class _Route:
         self.total_drive_s = self.cum_drive_s[-1]
         self.lons = [c[0] for c in raw.coords]
         self.lats = [c[1] for c in raw.coords]
+        # Closures this route passes through, with where (km). Timing is checked per departure.
+        self.closure_hits: list[tuple[Closure, float]] = []
+        for c in req.closures:
+            dist, km = nearest_on_line((c.lon, c.lat), raw.coords, self.cum_km)
+            if dist <= c.radius_km:
+                self.closure_hits.append((c, km))
+        self.closure_hits.sort(key=lambda hit: hit[1])
         kms = _checkpoint_kms(self.total_km, req.interval_km)
         self.points = []
         for km, owns in zip(kms, _owned_ranges(kms)):
@@ -241,6 +250,10 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
                 }
             )
     known_km = route.total_km - unknown_km
+    # A closure counts if it is in force when the truck gets there.
+    closures = [
+        c.public(km) for c, km in route.closure_hits if c.active_at(route.clock(departure, route.drive_s_at(km)))
+    ]
     summary = {
         "km_by_level": {k: round(v, 1) for k, v in by_level.items()},
         "hazard_km": {k: round(v, 1) for k, v in hazard_km.items() if v > 0},
@@ -248,6 +261,8 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
         "max_level": max_level,
         "unknown_km": round(unknown_km, 1),
         "checkpoint_count": len(route.points),
+        "closures": closures,
+        "closed": any(c["kind"] == "closed" for c in closures),
     }
     return checkpoints, summary
 
@@ -339,7 +354,7 @@ def _option(routes: list[_Route], cond: _Conditions, offset: int) -> dict:
         "km_by_level": best["summary"]["km_by_level"],
         "avg_risk": best["summary"]["avg_risk"],
         "complete": best["summary"]["unknown_km"] == 0,
-        "_rank": rank_key({"summary": best["summary"], "duration_hours": best["duration_hours"]})[:4],
+        "_rank": rank_key({"summary": best["summary"], "duration_hours": best["duration_hours"]})[:5],
     }
 
 

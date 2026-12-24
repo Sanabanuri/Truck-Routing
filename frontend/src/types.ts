@@ -1,3 +1,4 @@
+import type { RouteClosure } from "./lib/fleet";
 export type LngLat = [number, number];
 
 export interface Place {
@@ -64,6 +65,10 @@ export interface RouteSummary {
   max_level: number | null;
   unknown_km: number;
   checkpoint_count: number;
+  /** Closures and restrictions in force when the truck gets there. */
+  closures?: RouteClosure[];
+  /** The route passes a road closure: ranked last whatever the weather. */
+  closed?: boolean;
 }
 
 export interface Route {
@@ -89,12 +94,13 @@ export interface Route {
   summary: RouteSummary;
 }
 
-export type WhyNotReason = "no_travel" | "severe" | "high" | "avg_risk" | "slower" | "equivalent";
+export type WhyNotReason = "closed" | "no_travel" | "severe" | "high" | "avg_risk" | "slower" | "equivalent";
 
 export interface Recommendation {
   route_id: string | null;
   status: "ok" | "no_safe_route" | "no_routes";
-  headline: { kind: "clear" | "high_only" | "least_severe" | "no_safe_route"; km: number; fastest_of_equal: boolean } | null;
+  headline: {
+    kind: "clear" | "high_only" | "least_severe" | "no_safe_route" | "closed"; km: number; fastest_of_equal: boolean } | null;
   ranking: string[];
   why_not: Record<string, { reason: WhyNotReason; value: number; best: number }>;
 }
@@ -188,4 +194,18 @@ export interface Heatmap {
   spacing_deg: number;
   region: RegionCode;
   points: Array<{ lon: number; lat: number; v: number[] }>;
+}
+
+/** A road closure in force now or soon, as GET /api/closures returns it. */
+export interface MapClosure {
+  id: string;
+  kind: "closed" | "restricted" | "incident";
+  name: string;
+  road: string;
+  note: string;
+  until: string | null;
+  lat: number;
+  lon: number;
+  radius_km: number;
+  starts_at: string;
 }

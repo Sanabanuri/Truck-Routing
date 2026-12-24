@@ -9,12 +9,15 @@ import { navigate, usePath } from "../../lib/router";
 import { useSession } from "../../lib/useSession";
 
 const SECTIONS: Array<{ path: string; key: string; perm: Perm | Perm[] | null }> = [
+  { path: "/fleet/overview", key: "overview", perm: "trips.view_all" },
   { path: "/fleet/trips", key: "trips", perm: ["trips.view_all", "trips.view_own"] },
   { path: "/fleet/alerts", key: "alerts", perm: null },
   { path: "/fleet/vehicles", key: "vehicles", perm: "vehicles.view" },
   { path: "/fleet/drivers", key: "drivers", perm: "drivers.view" },
   { path: "/fleet/routes", key: "routes", perm: "trips.view_all" },
   { path: "/fleet/members", key: "members", perm: "members.view" },
+  { path: "/fleet/reports", key: "reports", perm: "reports.view" },
+  { path: "/fleet/activity", key: "activity", perm: "audit.view" },
   { path: "/fleet/settings", key: "settings", perm: null },
 ];
 

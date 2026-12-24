@@ -19,9 +19,11 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS")
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
 INSTALLED_APPS = [
+    "accounts.admin_site.LanecastAdminConfig",  # the staff admin (django.contrib.admin)
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
+    "django.contrib.messages",
     "django.contrib.staticfiles",
     "corsheaders",
     "rest_framework",
@@ -33,6 +35,7 @@ INSTALLED_APPS = [
     "orgs",
     "fleet",
     "alerts",
+    "audit",
     "routing",
 ]
 
@@ -46,6 +49,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -147,7 +151,13 @@ TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
         "APP_DIRS": True,
-        "OPTIONS": {"context_processors": ["django.template.context_processors.request"]},
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",  # the staff admin's pages
+                "django.contrib.messages.context_processors.messages",
+            ]
+        },
     }
 ]
 
@@ -209,6 +219,12 @@ EMAIL_TIMEOUT = 15
 DEFAULT_FROM_EMAIL = env_str("DEFAULT_FROM_EMAIL", "Lanecast <no-reply@localhost>")
 # Where links in outgoing email point (invitations). The React app's origin.
 FRONTEND_URL = env_str("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
+# --- Staff admin (accounts/admin_site.py) ---------------------------------------
+# Path of the admin, e.g. "ops-7f3k2/". Choose an unlisted one in production.
+ADMIN_URL = env_str("ADMIN_URL", "admin/").strip("/") + "/"
+# Staff must have two-step verification turned on to use the admin.
+ADMIN_REQUIRE_MFA = env_bool("ADMIN_REQUIRE_MFA", True)
 # Pages of the React app that allauth's own email links point to.
 HEADLESS_FRONTEND_URLS = {
     "account_signup": f"{FRONTEND_URL}/signup",

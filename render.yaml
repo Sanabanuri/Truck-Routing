@@ -32,6 +32,8 @@ services:
           property: connectionString
       - key: FRONTEND_URL  # this service's https URL, e.g. https://lanecast.onrender.com (links in emails)
         sync: false
+      - key: ADMIN_URL  # an unlisted path for the staff admin, e.g. ops-7f3k2/ (not admin/)
+        sync: false
       - key: SIGNUP_OPEN
         value: "true"  # false = invitation-only (create the first owner account before closing it)
       # Outgoing mail (verification codes, password reset, invitations), e.g. Brevo or Amazon SES SMTP.

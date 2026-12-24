@@ -7,21 +7,30 @@ from datetime import datetime, time
 
 from django.db import transaction
 from django.db.models import ProtectedError, Q
+from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from audit.mixins import AuditedMixin
 from orgs.roles import Perm
-from orgs.tenancy import OrgScopedViewSet
+from orgs.tenancy import OrgScopedMixin, OrgScopedViewSet
 from routing.providers import ProviderError
 from routing.views import PlanThrottle, provider_error_response
 
-from . import services
+from . import approvals, overview, reports, services
 from .models import Driver, Trip, TripTemplate, Vehicle
-from .serializers import DriverSerializer, TripSerializer, TripTemplateSerializer, VehicleSerializer
+from .serializers import (
+    ApprovalSerializer,
+    DriverSerializer,
+    TripSerializer,
+    TripTemplateSerializer,
+    VehicleSerializer,
+)
 
 MAX_SEARCH = 100
 
@@ -35,8 +44,13 @@ def _active_filter(qs, request):
     return qs
 
 
-class VehicleViewSet(OrgScopedViewSet):
+class VehicleViewSet(AuditedMixin, OrgScopedViewSet):
     model = Vehicle
+    audit_name = "vehicle"
+    audit_fields = (
+        "name", "registration", "kind", "gross_weight_t", "axle_load_t", "height_m", "width_m", "length_m",
+        "axle_count", "hazmat", "is_active",
+    )  # fmt: skip
     serializer_class = VehicleSerializer
     read_perm = Perm.VEHICLES_VIEW
     write_perm = Perm.FLEET_MANAGE
@@ -45,7 +59,7 @@ class VehicleViewSet(OrgScopedViewSet):
     def get_queryset(self):
         return _active_filter(super().get_queryset(), self.request)
 
-    def perform_destroy(self, instance: Vehicle) -> None:
+    def delete_instance(self, instance: Vehicle) -> None:
         try:
             instance.delete()
         except ProtectedError:
@@ -54,8 +68,10 @@ class VehicleViewSet(OrgScopedViewSet):
             ) from None
 
 
-class DriverViewSet(OrgScopedViewSet):
+class DriverViewSet(AuditedMixin, OrgScopedViewSet):
     model = Driver
+    audit_name = "driver"
+    audit_fields = ("name", "phone", "language", "whatsapp_opt_in_at", "membership", "is_active")
     serializer_class = DriverSerializer
     read_perm = Perm.DRIVERS_VIEW
     write_perm = Perm.FLEET_MANAGE
@@ -65,8 +81,10 @@ class DriverViewSet(OrgScopedViewSet):
         return _active_filter(super().get_queryset().select_related("membership__user"), self.request)
 
 
-class TripTemplateViewSet(OrgScopedViewSet):
+class TripTemplateViewSet(AuditedMixin, OrgScopedViewSet):
     model = TripTemplate
+    audit_name = "route"
+    audit_fields = ("name", "origin_label", "destination_label", "vehicle", "region", "interval_km", "rest_stops")
     serializer_class = TripTemplateSerializer
     read_perm = Perm.TRIPS_VIEW_ALL
     write_perm = Perm.TRIPS_MANAGE
@@ -75,8 +93,8 @@ class TripTemplateViewSet(OrgScopedViewSet):
     def get_queryset(self):
         return super().get_queryset().select_related("vehicle")
 
-    def perform_create(self, serializer) -> None:
-        serializer.save(organization=self.org, created_by=self.request.user)
+    def create_extra(self) -> dict:
+        return {"created_by": self.request.user}
 
 
 def _day_bound(raw: str | None, *, end: bool) -> datetime | None:
@@ -88,14 +106,18 @@ def _day_bound(raw: str | None, *, end: bool) -> datetime | None:
     return timezone.make_aware(datetime.combine(day, time.max if end else time.min), timezone.get_current_timezone())
 
 
-class TripViewSet(OrgScopedViewSet):
+class TripViewSet(AuditedMixin, OrgScopedViewSet):
     model = Trip
+    audit_name = "trip"
+    audit_fields = (
+        "reference", "origin_label", "destination_label", "departure", "vehicle", "driver", "region", "status",
+    )  # fmt: skip
     serializer_class = TripSerializer
     read_perm = (Perm.TRIPS_VIEW_ALL, Perm.TRIPS_VIEW_OWN)
     write_perm = Perm.TRIPS_MANAGE
 
     def get_queryset(self):
-        qs = super().get_queryset().select_related("vehicle", "driver", "created_by")
+        qs = super().get_queryset().select_related("vehicle", "driver", "created_by", "approval_by", "organization")
         if not self.membership.has(Perm.TRIPS_VIEW_ALL):
             # A driver sees only the trips assigned to their own driver profile.
             qs = qs.filter(driver__membership=self.membership)
@@ -114,6 +136,10 @@ class TripViewSet(OrgScopedViewSet):
         for field in ("vehicle", "driver"):
             if value := p.get(field):
                 qs = qs.filter(**{f"{field}_id": self._uuid(value, field)})
+        if approval := p.get("approval"):
+            if approval not in {a for a in Trip.Approval.values if a}:
+                raise ValidationError({"approval": "Use pending, approved or rejected."})
+            qs = qs.filter(approval=approval)
         if q := " ".join(p.get("q", "").split())[:MAX_SEARCH]:
             qs = qs.filter(Q(reference__icontains=q) | Q(origin_label__icontains=q) | Q(destination_label__icontains=q))
         return qs
@@ -125,12 +151,18 @@ class TripViewSet(OrgScopedViewSet):
         except ValueError:
             raise ValidationError({field: "Not a valid id."}) from None
 
-    def perform_create(self, serializer) -> None:
-        serializer.save(organization=self.org, created_by=self.request.user)
+    def audit_label(self, trip: Trip) -> str:
+        lane = f"{trip.origin_label.split(',')[0]} → {trip.destination_label.split(',')[0]}"
+        return f"{lane} ({trip.reference})" if trip.reference else lane
+
+    def create_extra(self) -> dict:
+        return {"created_by": self.request.user}
 
     def required_perm(self, request):
         if self.action == "progress":
             return (Perm.TRIPS_MANAGE, Perm.TRIPS_DRIVE)
+        if self.action == "approval":
+            return Perm.TRIPS_APPROVE
         if self.action == "alerts":
             return self.read_perm
         return super().required_perm(request)
@@ -168,13 +200,32 @@ class TripViewSet(OrgScopedViewSet):
                         f"{Trip.Status(target).label.lower()}."
                     }
                 )
+            if target == Trip.Status.IN_PROGRESS and (why := approvals.start_blocker(trip)):
+                raise ValidationError({"status": why})
             trip.status = target
             trip.save(update_fields=["status", "updated_at"])
+            self.audit("started" if target == Trip.Status.IN_PROGRESS else "completed", trip)
             if target == Trip.Status.IN_PROGRESS:
                 from alerts.tasks import recheck_trip  # watch the road ahead from the real start
 
                 trip_id = str(trip.pk)
                 transaction.on_commit(lambda: recheck_trip.delay(trip_id))
+        return Response(self.get_serializer(trip).data)
+
+    @action(detail=True, methods=["post"])
+    def approval(self, request, org_id, pk=None):
+        """A safety decision: {"decision": "approve" | "reject", "note": "..."}."""
+        s = ApprovalSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        approve = s.validated_data["decision"] == "approve"
+        with transaction.atomic():
+            trip = self.get_queryset().select_for_update(of=("self",)).get(pk=self.get_object().pk)
+            approvals.decide(trip, request.user, approve=approve, note=s.validated_data["note"])
+            self.audit(
+                "approved" if approve else "rejected",
+                trip,
+                changes={"note": ["", s.validated_data["note"]]} if s.validated_data["note"] else None,
+            )
         return Response(self.get_serializer(trip).data)
 
     @action(detail=True, methods=["get"], pagination_class=None)
@@ -193,5 +244,54 @@ class TripViewSet(OrgScopedViewSet):
                 {"detail": "Trips on the road or completed are history and can't be deleted."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        trip.delete()
+        self.perform_destroy(trip)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class OverviewView(OrgScopedMixin, APIView):
+    """GET ?tz=Asia/Karachi: today's trips, the risk ahead across the fleet, and what needs a decision."""
+
+    read_perm = Perm.TRIPS_VIEW_ALL
+    write_perm = Perm.TRIPS_VIEW_ALL  # read-only: GET is the only method
+
+    def get(self, request, org_id):
+        data = overview.build(self.org, overview.zone(request.query_params.get("tz")))
+        ctx = self.get_serializer_context()
+        for key in ("attention", "next_departures", "approvals"):
+            data[key] = TripSerializer(data[key], many=True, context=ctx).data
+        return Response(data)
+
+    def get_serializer_context(self):
+        return {"request": self.request, "org": self.org, "membership": self.membership}
+
+
+def _report_trips(view, request):
+    tz = overview.zone(request.query_params.get("tz"))
+    start, end, lo, hi = reports.period(request.query_params, tz, timezone.now().astimezone(tz).date())
+    trips = Trip.objects.filter(organization=view.org, departure__gte=lo, departure__lt=hi)
+    return tz, start, end, trips
+
+
+class ReportSummaryView(OrgScopedMixin, APIView):
+    """GET ?from=2027-01-01&to=2027-01-31&tz=...: totals for trips departing in the period."""
+
+    read_perm = Perm.REPORTS_VIEW
+    write_perm = Perm.REPORTS_VIEW
+
+    def get(self, request, org_id):
+        _, start, end, trips = _report_trips(self, request)
+        return Response({"from": start, "to": end, **reports.summary(trips)})
+
+
+class ReportCsvView(OrgScopedMixin, APIView):
+    """GET ?from&to&tz: every trip departing in the period, one row each (UTF-8 CSV)."""
+
+    read_perm = Perm.REPORTS_VIEW
+    write_perm = Perm.REPORTS_VIEW
+
+    def get(self, request, org_id):
+        tz, start, end, trips = _report_trips(self, request)
+        response = StreamingHttpResponse(reports.csv_rows(trips, tz), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="lanecast-trips-{start}-to-{end}.csv"'
+        response["Cache-Control"] = "no-store"
+        return response

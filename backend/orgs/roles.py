@@ -30,15 +30,21 @@ class Perm(StrEnum):
     TRIPS_VIEW_OWN = "trips.view_own"  # trips assigned to the member as a driver
     TRIPS_MANAGE = "trips.manage"  # create, edit, plan, templates
     TRIPS_DRIVE = "trips.drive"  # start and finish the trips assigned to the member as a driver
+    TRIPS_APPROVE = "trips.approve"  # sign off high-risk trips before they start
+    AUDIT_VIEW = "audit.view"  # the company's activity log
+    REPORTS_VIEW = "reports.view"  # summaries and exports of every trip
 
 
-_READ_ALL = frozenset({Perm.MEMBERS_VIEW, Perm.VEHICLES_VIEW, Perm.DRIVERS_VIEW, Perm.TRIPS_VIEW_ALL})
+_READ_ALL = frozenset(
+    {Perm.MEMBERS_VIEW, Perm.VEHICLES_VIEW, Perm.DRIVERS_VIEW, Perm.TRIPS_VIEW_ALL, Perm.REPORTS_VIEW}
+)
 
 ROLE_PERMS: dict[str, frozenset[Perm]] = {
     Role.OWNER: frozenset(Perm),
     Role.DISPATCHER: _READ_ALL | {Perm.FLEET_MANAGE, Perm.TRIPS_MANAGE},
-    # Safety reads everything today; trip approvals arrive with Phase 4.
-    Role.SAFETY: _READ_ALL,
+    # Safety signs off risky trips and reads the activity log; a dispatcher can't approve
+    # the trips they schedule.
+    Role.SAFETY: _READ_ALL | {Perm.TRIPS_APPROVE, Perm.AUDIT_VIEW},
     Role.VIEWER: _READ_ALL,
     Role.DRIVER: frozenset({Perm.VEHICLES_VIEW, Perm.TRIPS_VIEW_OWN, Perm.TRIPS_DRIVE}),
 }

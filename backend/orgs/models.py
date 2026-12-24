@@ -15,6 +15,7 @@ from routing.regions import PROFILES
 from .roles import Perm, Role, perms_for
 
 REGION_CHOICES = [(code, profile.name) for code, profile in PROFILES.items()]
+APPROVAL_CHOICES = [(0, "Off"), (2, "High risk or worse"), (3, "Severe risk or worse")]
 
 
 class Organization(models.Model):
@@ -22,6 +23,8 @@ class Organization(models.Model):
     name = models.CharField(max_length=120)
     # Default risk profile for the fleet's trips; each trip may still choose another.
     region = models.CharField(max_length=8, choices=REGION_CHOICES, default="pk")
+    # Trips whose risk ahead reaches this level need a safety sign-off before they start. 0: off.
+    approval_from = models.PositiveSmallIntegerField(choices=APPROVAL_CHOICES, default=0)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 

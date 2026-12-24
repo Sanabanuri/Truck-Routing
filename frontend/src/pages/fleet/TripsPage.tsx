@@ -25,7 +25,7 @@ import {
 import { levelKey, watchText } from "../../lib/alerts";
 import { ago, dateTime, duration, km, nextHour, RISK, shortPlace, toLocalInput } from "../../lib/format";
 import { Link } from "../../lib/Link";
-import { useSearch } from "../../lib/router";
+import { navigate, useSearch } from "../../lib/router";
 import { useSession } from "../../lib/useSession";
 import { FleetLayout } from "./FleetLayout";
 import { useOrgData } from "./useOrgData";
@@ -242,14 +242,137 @@ function RiskCell({ trip }: { trip: Trip }) {
   );
 }
 
+/** With approvals on, a trip starts only once planned, and approved if its risk called for it. */
+function canStart(trip: Trip, approvalsOn: boolean): boolean {
+  if (!approvalsOn) return true;
+  return trip.summary !== null && (trip.approval === "" || trip.approval === "approved");
+}
+
+/** Where the trip stands with the safety sign-off, when it needs one. */
+function ApprovalLine({ trip }: { trip: Trip }) {
+  const { t } = useTranslation();
+  if (!trip.approval || trip.status !== "planned") return null;
+  const level = t(`risk.${levelKey(trip.approval_level ?? 2)}`);
+  const by = trip.approval_by_name ?? t("approval.someone");
+  const text =
+    trip.approval === "pending"
+      ? t("approval.pending", { level })
+      : trip.approval === "approved"
+        ? t("approval.approvedBy", { name: by, when: ago(trip.approval_at ?? trip.created_at) })
+        : t("approval.rejectedBy", { name: by, when: ago(trip.approval_at ?? trip.created_at) });
+  const tone =
+    trip.approval === "pending"
+      ? "bg-amber-soft text-ink"
+      : trip.approval === "approved"
+        ? "bg-sign-soft text-sign"
+        : "bg-alert text-alert-ink";
+  return (
+    <div className={`mx-3 mb-3 rounded-xl px-3 py-2 text-[13px] leading-snug ${tone}`}>
+      <span className="font-medium">{text}</span>
+      {trip.approval_note && <span className="mt-0.5 block text-[12.5px] opacity-90">“{trip.approval_note}”</span>}
+    </div>
+  );
+}
+
+function ApprovalDialog({
+  trip,
+  onClose,
+  onDone,
+}: {
+  trip: Trip;
+  onClose: () => void;
+  onDone: (approved: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const { active } = useSession();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const watch = trip.summary?.watch;
+
+  const decide = async (decision: "approve" | "reject") => {
+    if (decision === "reject" && !note.trim()) {
+      setError(t("approval.reasonNeeded"));
+      return;
+    }
+    setBusy(decision);
+    setError(null);
+    try {
+      await fleetApi.trips.decide(active?.organization.id ?? "", trip.id, decision, note);
+      onDone(decision === "approve");
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title={t("approval.title")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy !== null}>
+            {t("common.cancel")}
+          </Button>
+          <Button variant="danger" busy={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
+            {t("approval.reject")}
+          </Button>
+          <Button
+            variant="primary"
+            busy={busy === "approve"}
+            disabled={busy !== null}
+            onClick={() => decide("approve")}
+          >
+            {t("approval.approve")}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="rounded-xl bg-sand px-3.5 py-3 text-[13.5px]">
+          <p className="font-semibold">
+            <Lane from={shortPlace(trip.origin.label)} to={shortPlace(trip.destination.label)} />
+          </p>
+          <p className="mt-0.5 text-ink-2">
+            {dateTime(trip.departure)} · {trip.vehicle_name}
+            {trip.driver_name && <> · {trip.driver_name}</>}
+          </p>
+          {watch && (
+            <p className="mt-2 inline-flex flex-wrap items-center gap-1.5 font-medium">
+              <Swatch color={RISK[levelKey(watch.level)].color} />
+              {t(`risk.${levelKey(watch.level)}`)}
+              {watch.level > 0 && <span className="font-normal text-ink-2">· {watchText(watch, t)}</span>}
+            </p>
+          )}
+        </div>
+        <TextField
+          label={t("approval.note")}
+          hint={t("approval.noteHint")}
+          value={note}
+          maxLength={300}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        {error && <Notice tone="error">{error}</Notice>}
+      </div>
+    </Modal>
+  );
+}
+
 const PAGE_SIZE = 25;
 
 export function TripsPage() {
   const { t } = useTranslation();
   const { can, active } = useSession();
   const orgId = active?.organization.id ?? "";
-  const [status, setStatus] = useState<TripStatus | "">("");
   const urlSearch = useSearch();
+  const [status, setStatus] = useState<TripStatus | "">(() => {
+    const s = new URLSearchParams(urlSearch).get("status");
+    return TRIP_STATUSES.includes(s as TripStatus) ? (s as TripStatus) : "";
+  });
+  const [pendingOnly, setPendingOnly] = useState(() => new URLSearchParams(urlSearch).get("approval") === "pending");
+  const [deciding, setDeciding] = useState<Trip | null>(null);
   const [q, setQ] = useState(() => new URLSearchParams(urlSearch).get("q") ?? "");
   const [query, setQuery] = useState(q.trim());
   const [page, setPage] = useState(1);
@@ -261,11 +384,17 @@ export function TripsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const manage = can("trips.manage");
   const drive = !manage && can("trips.drive");
+  const approve = can("trips.approve");
+  const approvalsOn = (active?.organization.approval_from ?? 0) > 0;
 
-  // Opening an alert lands here with ?q=, also when this page is already open.
+  // Opening an alert or the overview lands here with ?q= / ?status= / ?approval=, also when this page is open.
   useEffect(() => {
-    const fromUrl = new URLSearchParams(urlSearch).get("q");
+    const params = new URLSearchParams(urlSearch);
+    const fromUrl = params.get("q");
     if (fromUrl !== null) setQ(fromUrl);
+    const s = params.get("status");
+    if (s !== null) setStatus(TRIP_STATUSES.includes(s as TripStatus) ? (s as TripStatus) : "");
+    if (params.has("approval")) setPendingOnly(params.get("approval") === "pending");
   }, [urlSearch]);
 
   useEffect(() => {
@@ -283,8 +412,9 @@ export function TripsPage() {
     });
     if (status) p.set("status", status);
     if (query) p.set("q", query);
+    if (pendingOnly) p.set("approval", "pending");
     return `?${p}`;
-  }, [page, status, query]);
+  }, [page, status, query, pendingOnly]);
 
   const trips = useOrgData((org, signal) => fleetApi.trips.page(org, search, signal), search);
   const vehicles = useOrgData((org, signal) => fleetApi.vehicles.list(org, "", signal));
@@ -357,6 +487,23 @@ export function TripsPage() {
           maxLength={100}
           className="h-9 min-w-[200px] flex-1 rounded-full border border-line-2 bg-card px-4 text-[13.5px] transition placeholder:text-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15 sm:max-w-xs"
         />
+        {(approvalsOn || pendingOnly) && (
+          <button
+            type="button"
+            aria-pressed={pendingOnly}
+            onClick={() => {
+              setPendingOnly((v) => !v);
+              setPage(1);
+              // Drop the ?approval= the overview linked here with, so a reload shows what's on screen.
+              if (new URLSearchParams(urlSearch).has("approval")) navigate("/fleet/trips", { replace: true });
+            }}
+            className={`h-9 rounded-full border px-3.5 text-[13px] font-medium transition ${
+              pendingOnly ? "border-ink bg-ink text-on-ink" : "border-line-2 bg-card text-ink-2 hover:text-ink"
+            }`}
+          >
+            {t("approval.filter")}
+          </button>
+        )}
       </div>
 
       {(trips.error || notice) && (
@@ -367,12 +514,13 @@ export function TripsPage() {
       {!data && !trips.error && <SkeletonRows rows={5} />}
       {data && data.count === 0 && (
         <EmptyState
-          title={query || status ? t("trips.noMatch") : t("trips.emptyTitle")}
-          body={query || status ? undefined : manage ? t("trips.emptyBody") : t("trips.emptyBodyOwn")}
+          title={query || status || pendingOnly ? t("trips.noMatch") : t("trips.emptyTitle")}
+          body={query || status || pendingOnly ? undefined : manage ? t("trips.emptyBody") : t("trips.emptyBodyOwn")}
           action={
             manage &&
             !query &&
-            !status && (
+            !status &&
+            !pendingOnly && (
               <Button variant="primary" onClick={() => setEditing("new")}>
                 {t("trips.add")}
               </Button>
@@ -411,6 +559,7 @@ export function TripsPage() {
                 </div>
                 <RiskCell trip={trip} />
               </div>
+              <ApprovalLine trip={trip} />
               <div className="flex flex-wrap items-center justify-end gap-1 border-t border-line px-3 py-2">
                 <Link
                   to={plannerLink(trip, vehicleById.get(trip.vehicle), trip.departure)}
@@ -428,24 +577,28 @@ export function TripsPage() {
                   </Button>
                 )}
                 {manage &&
-                  NEXT_STATUS[trip.status].map((next) => (
-                    <Button
-                      key={next}
-                      size="sm"
-                      variant={next === "cancelled" ? "ghost" : "secondary"}
-                      disabled={busyId === trip.id}
-                      onClick={() =>
-                        act(trip, () =>
-                          fleetApi.trips.update(orgId, trip.id, {
-                            status: next,
-                          }),
-                        )
-                      }
-                    >
-                      {t(`trips.to.${next}`)}
-                    </Button>
-                  ))}
-                {drive && (trip.status === "planned" || trip.status === "in_progress") && (
+                  NEXT_STATUS[trip.status]
+                    // A trip waiting for (or refused) its safety sign-off can't start yet.
+                    .filter((next) => next !== "in_progress" || canStart(trip, approvalsOn))
+                    .map((next) => (
+                      <Button
+                        key={next}
+                        size="sm"
+                        variant={next === "cancelled" ? "ghost" : "secondary"}
+                        disabled={busyId === trip.id}
+                        onClick={() =>
+                          act(trip, () =>
+                            fleetApi.trips.update(orgId, trip.id, {
+                              status: next,
+                            }),
+                          )
+                        }
+                      >
+                        {t(`trips.to.${next}`)}
+                      </Button>
+                    ))}
+                {drive &&
+                  (trip.status === "in_progress" || (trip.status === "planned" && canStart(trip, approvalsOn))) && (
                   <Button
                     size="sm"
                     variant="primary"
@@ -461,6 +614,11 @@ export function TripsPage() {
                     }
                   >
                     {trip.status === "planned" ? t("trips.to.in_progress") : t("trips.to.completed")}
+                  </Button>
+                )}
+                {approve && trip.status === "planned" && trip.approval === "pending" && (
+                  <Button size="sm" variant="primary" onClick={() => setDeciding(trip)}>
+                    {t("approval.review")}
                   </Button>
                 )}
                 {manage && trip.status === "planned" && (
@@ -498,6 +656,20 @@ export function TripsPage() {
             </Button>
           </div>
         </nav>
+      )}
+      {deciding && (
+        <ApprovalDialog
+          trip={deciding}
+          onClose={() => setDeciding(null)}
+          onDone={(approved) => {
+            setDeciding(null);
+            setNotice({
+              tone: "success",
+              text: approved ? t("approval.approvedNotice") : t("approval.rejectedNotice"),
+            });
+            reload();
+          }}
+        />
       )}
       {editing && vehicles.data && (
         <TripEditor

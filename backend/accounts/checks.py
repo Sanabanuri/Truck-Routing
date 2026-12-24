@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from django.conf import settings
-from django.core.checks import Warning, register
+from django.core.checks import Error, Warning, register
 
 _DEV_BACKENDS = ("console.EmailBackend", "locmem.EmailBackend", "dummy.EmailBackend", "filebased.EmailBackend")
 
@@ -29,4 +29,36 @@ def email_settings(app_configs, **kwargs):
                 id="accounts.W002",
             )
         )
+    return problems
+
+
+@register()
+def admin_settings(app_configs, **kwargs):
+    problems = []
+    if settings.ADMIN_URL.startswith(("api/", "assets/")) or settings.ADMIN_URL == "/":
+        problems.append(
+            Error(
+                "ADMIN_URL collides with the API or the app's files.",
+                hint='Use a path of its own, e.g. "ops-7f3k2/".',
+                id="accounts.E001",
+            )
+        )
+    # Any non-debug deployment, even one that forgot APP_ENV=production.
+    if not settings.DEBUG and settings.APP_ENV != "test":
+        if not settings.ADMIN_REQUIRE_MFA:
+            problems.append(
+                Warning(
+                    "The staff admin is open without two-step verification.",
+                    hint="Remove ADMIN_REQUIRE_MFA=false in production.",
+                    id="accounts.W003",
+                )
+            )
+        if settings.ADMIN_URL == "admin/":
+            problems.append(
+                Warning(
+                    "The staff admin is at the well-known /admin/ path, where bots look first.",
+                    hint='Set ADMIN_URL to an unlisted path, e.g. "ops-7f3k2/".',
+                    id="accounts.W004",
+                )
+            )
     return problems

@@ -154,6 +154,21 @@ class Trip(TenantModel, RoutePoints):
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="trips")
     driver = models.ForeignKey(Driver, null=True, blank=True, on_delete=models.SET_NULL, related_name="trips")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PLANNED)
+
+    class Approval(models.TextChoices):
+        NONE = "", "Not needed"
+        PENDING = "pending", "Waiting for approval"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Not approved"
+
+    # Safety sign-off (see fleet.approvals). `approval_level` is the risk level it was asked for.
+    approval = models.CharField(max_length=10, choices=Approval.choices, blank=True, default="")
+    approval_level = models.PositiveSmallIntegerField(null=True, blank=True)
+    approval_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    approval_at = models.DateTimeField(null=True, blank=True)
+    approval_note = models.CharField(max_length=300, blank=True)
     # The latest server-side plan, condensed (see fleet.services.summarize). Cleared when inputs change.
     summary = models.JSONField(null=True, blank=True)
     planned_at = models.DateTimeField(null=True, blank=True)

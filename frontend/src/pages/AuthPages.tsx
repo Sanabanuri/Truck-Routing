@@ -51,14 +51,28 @@ function useNext(): string {
   return safeNext(new URLSearchParams(search).get("next"));
 }
 
-const withNext = (path: string, next: string) =>
-  next === "/fleet" ? path : `${path}?next=${encodeURIComponent(next)}`;
+/**
+ * `server=1`: `next` is a page the server renders (the staff admin), not one of the app's
+ * own, so the sign-in ends with a full page load instead of an in-app navigation.
+ */
+const fromServer = () => new URLSearchParams(window.location.search).get("server") === "1";
+
+const withNext = (path: string, next: string) => {
+  if (next === "/fleet") return path;
+  const q = new URLSearchParams({ next });
+  if (fromServer()) q.set("server", "1");
+  return `${path}?${q}`;
+};
 
 /** Where a finished sign-in lands: a pending invitation first, else `next`. */
 function useFinish() {
   const { refresh } = useSession();
   return async (r: AuthResult, next: string) => {
     if (r.authenticated) {
+      if (fromServer()) {
+        window.location.assign(next); // same-site path: `next` went through safeNext
+        return;
+      }
       await refresh();
       let invite: string | null = null;
       try {

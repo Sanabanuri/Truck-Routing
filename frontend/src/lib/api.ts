@@ -1,5 +1,5 @@
 import i18n from "../i18n";
-import type { Heatmap, LngLat, Place, Plan, PlanRequest, RegionCode, RegionProfile } from "../types";
+import type { Heatmap, LngLat, MapClosure, Place, Plan, PlanRequest, RegionCode, RegionProfile } from "../types";
 
 const BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -59,6 +59,11 @@ export function csrfToken(): string | null {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
+/** Full URL of an API path, for links the browser follows itself (downloads). */
+export function apiUrl(path: string): string {
+  return `${BASE}/api/${path}`;
+}
+
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
@@ -97,6 +102,8 @@ export const api = {
       body: json({ corridors, departure, gross_weight_t, region }),
       signal,
     }),
+  /** Road closures in force now or in the next two days, for the maps. */
+  closures: (signal?: AbortSignal) => request<{ results: MapClosure[] }>("closures", { signal }).then((r) => r.results),
   regions: (signal?: AbortSignal) =>
     request<{ default: RegionCode; profiles: RegionProfile[] }>("regions", { signal }),
   detectRegion: (lat: number, lon: number, signal?: AbortSignal) =>

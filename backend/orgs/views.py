@@ -10,6 +10,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
+from audit.services import diff, record, snapshot
+
 from . import services
 from .models import Invitation, Membership
 from .roles import Perm
@@ -63,6 +65,7 @@ class OrganizationListView(APIView):
         s = OrganizationSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         membership = services.create_organization(request.user, **s.validated_data)
+        record(membership.organization, "company.created", target=membership.organization, request=request)
         return Response(MembershipSummarySerializer(membership).data, status=status.HTTP_201_CREATED)
 
 
@@ -76,7 +79,11 @@ class OrganizationDetailView(OrgScopedMixin, APIView):
     def patch(self, request, org_id):
         s = OrganizationSerializer(self.org, data=request.data, partial=True)
         s.is_valid(raise_exception=True)
+        fields = ("name", "region", "approval_from")
+        before = snapshot(self.org, fields)
         s.save()
+        if changes := diff(before, snapshot(s.instance, fields)):
+            record(s.instance, "company.updated", target=s.instance, changes=changes, request=request)
         self.membership.organization = s.instance
         return Response(MembershipSummarySerializer(self.membership).data)
 
@@ -102,6 +109,7 @@ class LeaveView(OrgScopedMixin, APIView):
 
     def post(self, request, org_id):
         services.remove_member(self.membership)
+        record(self.org, "member.left", label=request.user.email, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -121,11 +129,23 @@ class MemberViewSet(
         target = self.get_object()
         s = RoleSerializer(data=request.data)
         s.is_valid(raise_exception=True)
+        before = target.role
         services.change_role(target, s.validated_data["role"])
+        if target.role != before:
+            record(
+                self.org,
+                "member.role_changed",
+                target=target,
+                label=target.user.email,
+                changes={"role": [before, target.role]},
+                request=request,
+            )
         return Response(self.get_serializer(target).data)
 
     def perform_destroy(self, instance: Membership) -> None:
+        email = instance.user.email
         services.remove_member(instance)
+        record(self.org, "member.removed", label=email, request=self.request)
 
 
 class InvitationViewSet(
@@ -153,6 +173,9 @@ class InvitationViewSet(
         s.is_valid(raise_exception=True)
         inv = services.invite(self.org, by=request.user, **s.validated_data)
         inv.refresh_from_db()
+        record(
+            self.org, "invitation.sent", target=inv, label=inv.email, changes={"role": ["", inv.role]}, request=request
+        )
         return Response(self.get_serializer(inv).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
@@ -160,7 +183,13 @@ class InvitationViewSet(
         inv = self.get_object()
         services.invite(self.org, email=inv.email, role=inv.role, by=request.user)
         inv.refresh_from_db()
+        record(self.org, "invitation.resent", target=inv, label=inv.email, request=request)
         return Response(self.get_serializer(inv).data)
+
+    def perform_destroy(self, instance: Invitation) -> None:
+        email = instance.email
+        instance.delete()
+        record(self.org, "invitation.revoked", label=email, request=self.request)
 
 
 @api_view(["POST"])
@@ -190,4 +219,12 @@ def invitation_accept_view(request):
     s = TokenSerializer(data=request.data)
     s.is_valid(raise_exception=True)
     membership = services.accept(s.validated_data["token"], request.user)
+    record(
+        membership.organization,
+        "member.joined",
+        target=membership,
+        label=request.user.email,
+        changes={"role": ["", membership.role]},
+        request=request,
+    )
     return Response(MembershipSummarySerializer(membership).data)

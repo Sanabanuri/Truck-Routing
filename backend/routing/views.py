@@ -3,12 +3,13 @@ import logging
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
+from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from . import heatmap, planner, regions
+from . import closures, heatmap, planner, regions
 from .providers import ProviderError, geocode, registry
 from .serializers import HeatmapSerializer, LocationQuerySerializer, PlanSerializer
 
@@ -117,6 +118,7 @@ def plan_view(request):
         interval_km=float(d["interval_km"]),
         profile=_region(d.get("region"), origin),
         rest_stops=d["rest_stops"],
+        closures=closures.for_trip(origin, (d["destination"]["lon"], d["destination"]["lat"]), d["departure"]),
     )
     try:
         return Response(planner.plan(req))
@@ -137,3 +139,27 @@ def heatmap_view(request):
         return Response(heatmap.build(corridors, d["departure"], d["gross_weight_t"], profile))
     except ProviderError as exc:
         return provider_error_response(exc)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def closures_view(request):
+    """Closures in force now or in the next two days, for the map. Public road information."""
+    from .models import RoadClosure
+
+    now = timezone.now()
+    rows = RoadClosure.objects.in_force_between(now, now + closures.UPCOMING)[: closures.MAX_PER_PLAN]
+    return Response(
+        {
+            "results": [
+                {
+                    **{k: v for k, v in row.as_closure().public(0).items() if k != "km"},
+                    "lat": row.lat,
+                    "lon": row.lon,
+                    "radius_km": row.radius_km,
+                    "starts_at": row.starts_at.isoformat().replace("+00:00", "Z"),
+                }
+                for row in rows
+            ]
+        }
+    )

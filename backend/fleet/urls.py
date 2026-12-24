@@ -1,3 +1,4 @@
+from django.urls import re_path
 from rest_framework.routers import SimpleRouter
 
 from . import views
@@ -10,4 +11,9 @@ router.register(rf"{ORG}/drivers", views.DriverViewSet, basename="driver")
 router.register(rf"{ORG}/templates", views.TripTemplateViewSet, basename="template")
 router.register(rf"{ORG}/trips", views.TripViewSet, basename="trip")
 
-urlpatterns = router.urls
+urlpatterns = [
+    *router.urls,
+    re_path(rf"^{ORG}/overview$", views.OverviewView.as_view()),
+    re_path(rf"^{ORG}/reports/summary$", views.ReportSummaryView.as_view()),
+    re_path(rf"^{ORG}/reports/trips\.csv$", views.ReportCsvView.as_view()),
+]

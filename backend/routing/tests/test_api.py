@@ -2,7 +2,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from routing import regions, views
@@ -22,7 +22,7 @@ def body(**over):
     return data
 
 
-class PlanApi(SimpleTestCase):
+class PlanApi(TestCase):
     def setUp(self):
         cache.clear()
 

@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Card, Notice, PageHeader, SelectField, TextField } from "../../components/kit";
 import { ApiError } from "../../lib/api";
-import { type AlertSettings, fleetApi } from "../../lib/fleet";
+import { APPROVAL_FROM, type AlertSettings, type ApprovalFrom, fleetApi } from "../../lib/fleet";
 import { Toggle } from "../../components/ui";
 import { levelKey } from "../../lib/alerts";
 import { REGION_CODES } from "../../lib/regions";
@@ -17,6 +17,7 @@ function OrgForm() {
   const org = active!.organization;
   const [name, setName] = useState(org.name);
   const [region, setRegion] = useState<RegionCode>(org.region);
+  const [approvalFrom, setApprovalFrom] = useState<ApprovalFrom>(org.approval_from ?? 0);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -28,7 +29,7 @@ function OrgForm() {
     setSaved(false);
     setError(null);
     try {
-      await fleetApi.updateOrg(org.id, { name: name.trim(), region });
+      await fleetApi.updateOrg(org.id, { name: name.trim(), region, approval_from: approvalFrom });
       await refresh();
       setSaved(true);
     } catch (err) {
@@ -64,6 +65,20 @@ function OrgForm() {
             {REGION_CODES.map((c) => (
               <option key={c} value={c}>
                 {t(`regions.${c}`)}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField
+            label={t("org.approvalFrom")}
+            value={approvalFrom}
+            onChange={(e) => setApprovalFrom(Number(e.target.value) as ApprovalFrom)}
+            hint={t("org.approvalFromHint")}
+            error={error?.fields.approval_from}
+            className="sm:col-span-2"
+          >
+            {APPROVAL_FROM.map((v) => (
+              <option key={v} value={v}>
+                {t(`org.approvalFromOption.${v}`)}
               </option>
             ))}
           </SelectField>

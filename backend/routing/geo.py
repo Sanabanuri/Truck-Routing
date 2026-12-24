@@ -132,3 +132,25 @@ def overlap_ratio(a: Sequence[Coord], b: Sequence[Coord], within_km: float = 3.2
         return False
 
     return sum(1 for p in sample if near(p)) / len(sample)
+
+
+def nearest_on_line(p: Coord, coords: Sequence[Coord], cum_km: Sequence[float]) -> tuple[float, float]:
+    """Distance (km) from `p` to the polyline, and how far along it (km) the nearest point is.
+
+    Each segment is projected onto a flat plane around `p` (equirectangular), which is
+    accurate to well under 1% at the few-kilometre distances a closure radius spans.
+    """
+    kx = KM_PER_DEG_LAT * math.cos(math.radians(p[1]))
+    best_d, best_km = math.inf, 0.0
+    for i in range(len(coords) - 1):
+        ax, ay = (coords[i][0] - p[0]) * kx, (coords[i][1] - p[1]) * KM_PER_DEG_LAT
+        bx, by = (coords[i + 1][0] - p[0]) * kx, (coords[i + 1][1] - p[1]) * KM_PER_DEG_LAT
+        dx, dy = bx - ax, by - ay
+        span = dx * dx + dy * dy
+        t = 0.0 if span == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / span))
+        d = math.hypot(ax + t * dx, ay + t * dy)
+        if d < best_d:
+            best_d, best_km = d, cum_km[i] + t * (cum_km[i + 1] - cum_km[i])
+    if len(coords) == 1:
+        best_d = math.hypot((coords[0][0] - p[0]) * kx, (coords[0][1] - p[1]) * KM_PER_DEG_LAT)
+    return best_d, best_km

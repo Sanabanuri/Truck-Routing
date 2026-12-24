@@ -90,9 +90,11 @@ export const en = {
       high_only: "No Severe weather; {{km}} of High risk",
       least_severe: "Least severe exposure: {{km}} Severe",
       no_safe_route: "Every route crosses No Travel conditions at your arrival times. Consider a later departure.",
+      closed: "Every route passes a road closure at your arrival times. Try a later departure or check the closures.",
       fastestOfEqual: "the fastest of the equally safe routes",
     },
     why: {
+      closed: "Passes a road closure when the truck gets there.",
       no_travel: "Crosses {{value}} of No Travel conditions.",
       severe: "More Severe distance ({{value}} vs {{best}}).",
       high: "Same Severe distance; more High ({{value}} vs {{best}}).",

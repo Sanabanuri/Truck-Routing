@@ -16,7 +16,7 @@ ignore = [
 "config/settings/*" = ["F405"]
 
 [tool.coverage.run]
-source = ["config", "routing", "accounts", "orgs", "fleet", "alerts"]
+source = ["config", "routing", "accounts", "orgs", "fleet", "alerts", "audit"]
 omit = ["*/tests/*", "config/wsgi.py", "*/migrations/*"]
 
 [tool.coverage.report]

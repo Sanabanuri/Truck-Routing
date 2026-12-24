@@ -1,5 +1,5 @@
 import type { IntervalKm, RegionCode } from "../types";
-import { json, request } from "./api";
+import { apiUrl, json, request } from "./api";
 
 export type Role = "owner" | "dispatcher" | "safety" | "driver" | "viewer";
 export const ROLES: Role[] = ["owner", "dispatcher", "safety", "viewer", "driver"];
@@ -14,7 +14,10 @@ export type Perm =
   | "trips.view_all"
   | "trips.view_own"
   | "trips.manage"
-  | "trips.drive";
+  | "trips.drive"
+  | "trips.approve"
+  | "audit.view"
+  | "reports.view";
 
 export interface User {
   id: number;
@@ -22,10 +25,15 @@ export interface User {
   full_name: string;
 }
 
+/** Trips whose risk ahead reaches this level need a safety approval. 0: off. */
+export type ApprovalFrom = 0 | 2 | 3;
+export const APPROVAL_FROM: ApprovalFrom[] = [0, 2, 3];
+
 export interface Organization {
   id: string;
   name: string;
   region: RegionCode;
+  approval_from: ApprovalFrom;
   created_at: string;
 }
 
@@ -132,6 +140,8 @@ export interface TripSummary {
     max_level: number;
     km_by_level: Record<string, number>;
     truck_aware: boolean;
+    /** Closures and restrictions on the chosen route (absent on summaries from before Phase 4). */
+    closures?: RouteClosure[];
   } | null;
   best_departure: { departure: string; improves_on_now: boolean } | null;
   /** The worst conditions still ahead of the truck (absent on summaries from before monitoring). */
@@ -141,6 +151,8 @@ export interface TripSummary {
 export interface TripWatch {
   level: number;
   km: number | null;
+  lat?: number | null;
+  lon?: number | null;
   eta: string | null;
   tz: string | null;
   factors: string[];
@@ -158,9 +170,16 @@ export interface Trip extends RouteInputs {
   status: TripStatus;
   summary: TripSummary | null;
   planned_at: string | null;
+  approval: TripApproval;
+  approval_level: number | null;
+  approval_by_name: string | null;
+  approval_at: string | null;
+  approval_note: string;
   created_by_name: string | null;
   created_at: string;
 }
+
+export type TripApproval = "" | "pending" | "approved" | "rejected";
 
 export interface Page<T> {
   count: number;
@@ -199,7 +218,7 @@ export const fleetApi = {
 
   createOrg: (body: { name: string; region: RegionCode }) =>
     request<MembershipSummary>("orgs", { method: "POST", body: json(body) }),
-  updateOrg: (id: string, body: Partial<{ name: string; region: RegionCode }>) =>
+  updateOrg: (id: string, body: Partial<{ name: string; region: RegionCode; approval_from: ApprovalFrom }>) =>
     request<MembershipSummary>(org(id), { method: "PATCH", body: json(body) }),
   deleteOrg: (id: string, confirm: string) =>
     request<void>(`${org(id)}/delete`, { method: "POST", body: json({ confirm }) }),
@@ -238,6 +257,20 @@ export const fleetApi = {
       request<Trip>(`${org(orgId)}/trips/${id}/progress`, { method: "POST", body: json({ status }) }),
     alerts: (orgId: string, id: string, signal?: AbortSignal) =>
       request<TripAlert[]>(`${org(orgId)}/trips/${id}/alerts`, { signal }),
+    /** A safety officer's or owner's decision on a high-risk trip. */
+    decide: (orgId: string, id: string, decision: "approve" | "reject", note: string) =>
+      request<Trip>(`${org(orgId)}/trips/${id}/approval`, { method: "POST", body: json({ decision, note }) }),
+  },
+
+  overview: (orgId: string, tz: string, signal?: AbortSignal) =>
+    request<Overview>(`${org(orgId)}/overview?tz=${encodeURIComponent(tz)}`, { signal }),
+  activity: (orgId: string, query: string, signal?: AbortSignal) =>
+    request<Page<AuditEvent>>(`${org(orgId)}/activity${query}`, { signal }),
+  reports: {
+    summary: (orgId: string, query: string, signal?: AbortSignal) =>
+      request<ReportSummary>(`${org(orgId)}/reports/summary${query}`, { signal }),
+    /** A same-origin link: the browser downloads it with the session cookie. */
+    csvUrl: (orgId: string, query: string) => apiUrl(`${org(orgId)}/reports/trips.csv${query}`),
   },
 
   alerts: {
@@ -283,4 +316,71 @@ export interface AlertSettings {
   email: boolean;
   /** Email when the risk reaches this level, 1 (moderate) to 4 (no travel). */
   email_level: number;
+}
+
+export interface RouteClosure {
+  id: string;
+  kind: "closed" | "restricted" | "incident";
+  name: string;
+  road: string;
+  note: string;
+  km: number;
+  until: string | null;
+}
+
+export interface MapPin {
+  id: string;
+  reference: string;
+  status: TripStatus;
+  level: number | null;
+  origin: [number, number];
+  destination: [number, number];
+  origin_label: string;
+  destination_label: string;
+  watch: [number, number] | null;
+  departure: string;
+}
+
+export interface Overview {
+  now: string;
+  today: string;
+  counts: {
+    on_road: number;
+    leaving_today: number;
+    attention: number;
+    awaiting_approval: number;
+    finished_today: number;
+  };
+  risk_ahead: Record<"low" | "moderate" | "high" | "severe" | "no_travel" | "unchecked", number>;
+  attention: Trip[];
+  next_departures: Trip[];
+  approvals: Trip[];
+  map: MapPin[];
+  truncated: boolean;
+}
+
+export type AuditType = "company" | "member" | "invitation" | "vehicle" | "driver" | "route" | "trip";
+export const AUDIT_TYPES: AuditType[] = ["trip", "vehicle", "driver", "route", "member", "invitation", "company"];
+
+export interface AuditEvent {
+  id: number;
+  created_at: string;
+  actor: { name: string; email: string } | null;
+  action: string;
+  target_type: AuditType;
+  target_id: string;
+  target_label: string;
+  changes: Record<string, [unknown, unknown]>;
+  ip: string | null;
+}
+
+export interface ReportSummary {
+  from: string;
+  to: string;
+  trips: number;
+  by_status: Record<TripStatus, number>;
+  by_max_level: Record<"low" | "moderate" | "high" | "severe" | "no_travel" | "unchecked", number>;
+  distance_km: number;
+  risky_km: number;
+  approvals: { approved: number; rejected: number; pending: number };
 }

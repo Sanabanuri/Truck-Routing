@@ -4,6 +4,7 @@ import App from "./App";
 import { Spinner } from "./components/ui";
 import { navigate, usePath } from "./lib/router";
 import { SessionProvider } from "./lib/session";
+import { useSession } from "./lib/useSession";
 
 const auth = () => import("./pages/AuthPages");
 const LoginPage = lazy(() => auth().then((m) => ({ default: m.LoginPage })));
@@ -22,6 +23,9 @@ const MembersPage = lazy(() => import("./pages/fleet/MembersPage").then((m) => (
 const AlertsPage = lazy(() => import("./pages/fleet/AlertsPage").then((m) => ({ default: m.AlertsPage })));
 const DriverPage = lazy(() => import("./pages/DriverPage").then((m) => ({ default: m.DriverPage })));
 const SettingsPage = lazy(() => import("./pages/fleet/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const OverviewPage = lazy(() => import("./pages/fleet/OverviewPage").then((m) => ({ default: m.OverviewPage })));
+const ActivityPage = lazy(() => import("./pages/fleet/ActivityPage").then((m) => ({ default: m.ActivityPage })));
+const ReportsPage = lazy(() => import("./pages/fleet/ReportsPage").then((m) => ({ default: m.ReportsPage })));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage").then((m) => ({ default: m.NotFoundPage })));
 
 const PAGES: Record<string, () => ReactNode> = {
@@ -34,7 +38,10 @@ const PAGES: Record<string, () => ReactNode> = {
   "/account": () => <AccountPage />,
   "/onboarding": () => <OnboardingPage />,
   "/invite": () => <InvitePage />,
+  "/fleet/overview": () => <OverviewPage />,
   "/fleet/trips": () => <TripsPage />,
+  "/fleet/activity": () => <ActivityPage />,
+  "/fleet/reports": () => <ReportsPage />,
   "/fleet/vehicles": () => <VehiclesPage />,
   "/fleet/drivers": () => <DriversPage />,
   "/fleet/routes": () => <RoutesPage />,
@@ -49,12 +56,19 @@ function Redirect({ to }: { to: string }) {
   return null;
 }
 
+/** Dispatchers and owners start on the overview; everyone else on their trips. */
+function FleetHome() {
+  const { status, can } = useSession();
+  if (status === "loading") return null;
+  return <Redirect to={can("trips.view_all") ? "/fleet/overview" : "/fleet/trips"} />;
+}
+
 function Page() {
   // Deferred: while the next page's code loads, the current page stays on screen
   // instead of flashing the full-screen fallback.
   const raw = useDeferredValue(usePath());
   const path = raw.length > 1 ? raw.replace(/\/+$/, "") : raw;
-  if (path === "/fleet") return <Redirect to="/fleet/trips" />;
+  if (path === "/fleet") return <FleetHome />;
   const page = PAGES[path];
   return page ? page() : <NotFoundPage />;
 }

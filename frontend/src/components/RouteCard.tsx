@@ -56,6 +56,7 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
   const exposures = (["no_travel", "severe", "high", "moderate"] as const).filter((k) => kb[k] >= 0.5);
   const hazards = FACTORS.filter((f) => (route.summary.hazard_km[f] ?? 0) >= 0.5);
   const stops = route.stops.length;
+  const closures = route.summary.closures ?? [];
   return (
     <button
       type="button"
@@ -132,6 +133,25 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
           </span>
         ))}
       </div>
+      {closures.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {closures.map((c) => (
+            <li
+              key={c.id}
+              className={`rounded-lg px-2.5 py-1.5 text-[12.5px] leading-snug ${
+                c.kind === "closed" ? "bg-alert text-alert-ink" : "bg-sand text-ink-2"
+              }`}
+            >
+              <strong className="font-semibold">{t(`closures.kind.${c.kind}`)}</strong>
+              {" · "}
+              {t("closures.atKm", { km: km(c.km) })}
+              {" · "}
+              {c.name}
+              {c.note && <span className="block text-[12px] opacity-85">{c.note}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       {whyNot && (
         <p className="mt-2 border-t border-dashed border-line pt-2 text-[12.5px] text-ink-2">{whyNotText(whyNot)}</p>
       )}

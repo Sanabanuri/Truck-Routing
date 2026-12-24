@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from copy import copy
 from datetime import timedelta
 
 from django.utils import timezone
@@ -8,8 +9,10 @@ from rest_framework import serializers
 
 from orgs.models import REGION_CHOICES, Membership
 from orgs.tenancy import OrgRelatedField
+from orgs.validators import plain_text
 from routing.serializers import AwareDateTimeField, PointSerializer
 
+from . import approvals
 from .models import Driver, Trip, TripTemplate, Vehicle, phone_validator
 
 HISTORY_WINDOW = timedelta(days=366)
@@ -232,6 +235,7 @@ class TripSerializer(_RouteFields):
     vehicle_registration = serializers.CharField(source="vehicle.registration", read_only=True)
     driver_name = serializers.CharField(source="driver.name", read_only=True, default=None)
     created_by_name = serializers.SerializerMethodField()
+    approval_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Trip
@@ -252,6 +256,11 @@ class TripSerializer(_RouteFields):
             "status",
             "summary",
             "planned_at",
+            "approval",
+            "approval_level",
+            "approval_by_name",
+            "approval_at",
+            "approval_note",
             "created_by_name",
             "created_at",
             "updated_at",
@@ -263,10 +272,18 @@ class TripSerializer(_RouteFields):
             "driver_name",
             "summary",
             "planned_at",
+            "approval",
+            "approval_level",
+            "approval_by_name",
+            "approval_at",
+            "approval_note",
             "created_by_name",
             "created_at",
             "updated_at",
         ]
+
+    def get_approval_by_name(self, trip: Trip) -> str | None:
+        return trip.approval_by.display_name if trip.approval_by else None
 
     def get_created_by_name(self, trip: Trip) -> str | None:
         return trip.created_by.display_name if trip.created_by else None
@@ -311,5 +328,28 @@ class TripSerializer(_RouteFields):
                     {"detail": "Only planned trips can change route, time or vehicle. Cancel and copy it instead."}
                 )
             if changed:
+                # A new route or time is a new trip as far as risk goes: plan it, and sign it off, again.
                 attrs["summary"], attrs["planned_at"] = None, None
+                attrs.update(approval="", approval_level=None, approval_by=None, approval_at=None, approval_note="")
+            if attrs.get("status") == Trip.Status.IN_PROGRESS and inst.status != Trip.Status.IN_PROGRESS:
+                probe = copy(inst)
+                for key in ("summary", "approval"):
+                    if key in attrs:
+                        setattr(probe, key, attrs[key])
+                if why := approvals.start_blocker(probe):
+                    raise serializers.ValidationError({"status": why})
+        return attrs
+
+
+class ApprovalSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=["approve", "reject"])
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="", validators=[plain_text])
+
+    def validate_note(self, value: str) -> str:
+        return _squash(value)
+
+    def validate(self, attrs):
+        # A refusal without a reason leaves dispatch guessing what to change.
+        if attrs["decision"] == "reject" and not attrs.get("note"):
+            raise serializers.ValidationError({"note": "Say why the trip isn't approved."})
         return attrs

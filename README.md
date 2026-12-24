@@ -17,6 +17,12 @@ Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It
 8. The map shows the routes, every checkpoint (weather on hover), rest stops, a tag per route and a weather heatmap over the corridor. A 0–48 h slider drives the heatmap and moves a truck marker along the route.
 9. Saved trips are **watched**: every hour the trips leaving within 48 h, and those on the road, are re-planned on the latest forecast. When the risk on the road ahead changes, the team gets an alert in the app and by email, and the driver on WhatsApp ([ADR-0004](docs/adr/0004-trip-monitoring-and-alerts.md)).
 10. Drivers have their own screen (`/driver`, installable on a phone): their trips, the risk ahead in plain words, and big Start / Arrived buttons. It still shows the last trip list without signal.
+11. Operations ([ADR-0005](docs/adr/0005-operations.md)):
+    - **Overview**: today's counts, the risk ahead across the fleet, and a map with one dot per active trip, placed where its worst weather is, plus road closures.
+    - **Road closures**: staff enter closures, restrictions and incidents in the admin. A route that reaches a closure while it is in force ranks last, whatever the weather; the others are listed on the route card.
+    - **Safety approval**: a company can require an owner or safety officer to sign off trips facing High (or Severe) risk. The trip can't start until then; a refusal needs a reason.
+    - **Activity log**: who changed what (trips, vehicles, drivers, routes, team, settings), read-only, with phone numbers and emails noted as "changed" but never copied.
+    - **Reports**: trips, distance and distance at High risk or worse over a period, and a CSV of every trip.
 
 ## Risk profiles (`backend/routing/regions.py`, `backend/routing/risk.py`)
 
@@ -84,6 +90,10 @@ backend/   Django 5.2 LTS + Django REST Framework
   alerts/           alerts, per-person notifications, deliveries (email, WhatsApp), alert settings;
                     services.py decides when a change is worth an alert, tasks.py re-checks trips
                     hourly (Celery beat) and sends messages with retries; whatsapp.py is the Cloud API client
+  audit/            the append-only activity log: services.record(), AuditedMixin for viewsets
+  routing/closures.py, models.py   road closures (admin-entered) and how the planner reads them
+  fleet/approvals.py, overview.py, reports.py   safety sign-off rules, the overview, reports and CSV
+  accounts/admin_site.py           the staff admin: staff only, two-step verification required
 ```
 
 **API**
@@ -102,6 +112,11 @@ The heatmap is a separate request, so the routes show up as soon as they are rea
 - `/api/orgs/<id>/members`, `/invitations` (+ `/resend`), `POST /api/invitations/preview`, `POST /api/invitations/accept`.
 - `/api/orgs/<id>/vehicles`, `/drivers`, `/templates`, `/trips` (filters: `status`, `from`, `to`, `vehicle`, `driver`, `q`; paginated), `POST /trips/<id>/plan`.
 - `POST /api/orgs/<id>/trips/<trip>/progress` `{status: in_progress | completed}`: start or finish a trip (dispatchers, and the trip's own driver). `GET /trips/<trip>/alerts`: that trip's alert history.
+- `POST /api/orgs/<id>/trips/<trip>/approval` `{decision: approve | reject, note}`: the safety sign-off (owners and safety officers; a refusal needs a note). `GET /trips?approval=pending` lists what waits.
+- `GET /api/orgs/<id>/overview?tz=`: counts, risk ahead, lists and map pins for the trips on the road or leaving within 48 h.
+- `GET /api/orgs/<id>/activity` (`?type=trip|vehicle|driver|route|member|invitation|company`, `?target=`; paginated): the activity log (owners and safety officers).
+- `GET /api/orgs/<id>/reports/summary` and `/reports/trips.csv` (`?from=YYYY-MM-DD&to=&tz=`, at most 366 days): trips by departure date. Cells that a spreadsheet would run as a formula are escaped.
+- `GET /api/closures`: road closures in force now or in the next two days (public, for the maps).
 - `GET /api/orgs/<id>/alerts` (`?unread=1`; paginated), `GET /alerts/unread-count`, `POST /alerts/<n>/read`, `POST /alerts/read-all`: the caller's own notifications. `GET/PATCH /api/orgs/<id>/alert-settings`: whether, and from which level, alerts also come by email.
 
 Every company-scoped URL checks the caller's membership first: someone outside the company gets 404,
@@ -109,9 +124,10 @@ not 403, so ids of other companies' data reveal nothing.
 
 | Role | Can do |
 |---|---|
-| Owner | everything, including company settings, members and deletion |
-| Dispatcher | manage vehicles, drivers, saved routes and trips; see everything |
-| Safety officer, Viewer | read everything, change nothing |
+| Owner | everything, including company settings, members, deletion, safety approval and the activity log |
+| Dispatcher | manage vehicles, drivers, saved routes and trips; see everything except the activity log |
+| Safety officer | read everything, the activity log included; approve or refuse high-risk trips |
+| Viewer | read trips, the fleet and reports; change nothing |
 | Driver | see the vehicles and only the trips assigned to them; start and finish those trips |
 
 Requests are throttled per client: 300/min overall (600/min for a signed-in user), 20/min for plans, 90/min for place search, 30 invitations/hour (`THROTTLE_*`). Sign-in attempts are limited by allauth. Behind a proxy, set `TRUSTED_PROXY_COUNT` so the client address is read correctly; it is 0 by default, so a forged `X-Forwarded-For` header is ignored.
@@ -176,6 +192,13 @@ off when a release step runs them). Emails appear in `docker compose logs app`.
 `prod` always runs with `DEBUG` off and refuses to start without a strong `DJANGO_SECRET_KEY` (32+
 characters) and `DJANGO_ALLOWED_HOSTS`.
 
+**Staff admin** (road closures, companies, users; the activity log and message deliveries read-only).
+It lives at `ADMIN_URL` (default `admin/`; use an unlisted path in production, e.g. `ops-7f3k2/`, or
+`check --deploy` warns). Only active staff accounts get in, and with `ADMIN_REQUIRE_MFA` (on except in
+dev) only once two-step verification is set up. Sign-in happens on the app's own login page, so the
+same throttling and 2FA apply; there is no separate admin password form. Make the first staff account
+with `python manage.py createsuperuser`, then turn on 2FA for it under Account.
+
 ### Quality checks
 
 ```bash
@@ -236,6 +259,10 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
   as a cron job; without either, trips are re-checked only when someone presses Re-check.
 - **Alerts.** No browser push notifications yet, alert emails are in English only, and the morning
   corridor digest is not built. Drivers are told of changes on WhatsApp only.
+- **Operations.** Not built yet: the public REST API with API keys and webhooks, city truck time-window
+  rules, fuel stations and rest areas from OSM, PDF reports, editing region thresholds in the admin,
+  incident reports from drivers, and notifying the safety officer when a trip starts waiting (they see
+  it on the overview). Closures show on the overview map and the route cards, not yet on the planner map.
 - **Departure window.** Departure can be at most 5 days ahead, so the forecast covers the whole trip and the 48 h slider.
 
 ## Project docs

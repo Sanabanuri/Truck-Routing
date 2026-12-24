@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from accounts.models import User
 
-from .models import REGION_CHOICES, Invitation, Membership, Organization
+from .models import APPROVAL_CHOICES, REGION_CHOICES, Invitation, Membership, Organization
 from .roles import Role
 from .validators import plain_text
 
@@ -19,10 +19,11 @@ def _clean_name(value: str) -> str:
 class OrganizationSerializer(serializers.ModelSerializer):
     name = serializers.CharField(max_length=120, validators=[plain_text])
     region = serializers.ChoiceField(choices=REGION_CHOICES, default="pk")
+    approval_from = serializers.ChoiceField(choices=APPROVAL_CHOICES, default=0)
 
     class Meta:
         model = Organization
-        fields = ["id", "name", "region", "created_at"]
+        fields = ["id", "name", "region", "approval_from", "created_at"]
         read_only_fields = ["id", "created_at"]
 
     def validate_name(self, value: str) -> str:

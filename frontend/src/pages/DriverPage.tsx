@@ -63,7 +63,13 @@ function RiskPanel({ trip }: { trip: Trip }) {
 
 function TripCard({ trip, busy, onStep }: { trip: Trip; busy: boolean; onStep: (trip: Trip) => void }) {
   const { t } = useTranslation();
+  const { active } = useSession();
   const started = trip.status === "in_progress";
+  // With safety approvals on, a trip waits for its weather check, and a risky one for the safety officer.
+  const approvalsOn = (active?.organization.approval_from ?? 0) > 0;
+  const held =
+    !started &&
+    (trip.approval === "pending" || trip.approval === "rejected" || (approvalsOn && trip.summary === null));
   // Arriving can't be undone, so it takes a second, deliberate tap (no browser dialog).
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
@@ -131,6 +137,22 @@ function TripCard({ trip, busy, onStep }: { trip: Trip; busy: boolean; onStep: (
                 </button>
               </div>
             </div>
+          ) : held ? (
+            <p
+              role="status"
+              className={`rounded-2xl px-4 py-3.5 text-center text-[15px] font-medium ${
+                trip.approval === "rejected" ? "bg-alert text-alert-ink" : "bg-amber-soft text-ink"
+              }`}
+            >
+              {trip.approval === "rejected"
+                ? t("driverApp.notApproved")
+                : trip.approval === "pending"
+                  ? t("driverApp.waitingApproval")
+                  : t("driverApp.notChecked")}
+              {trip.approval === "rejected" && trip.approval_note && (
+                <span className="mt-1 block text-[14px] font-normal">“{trip.approval_note}”</span>
+              )}
+            </p>
           ) : (
             <button
               type="button"

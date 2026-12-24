@@ -17,3 +17,6 @@ init_sentry(SENTRY_DSN, environment=APP_ENV, release=APP_VERSION, traces_sample_
 
 # WhatsApp alerts are logged, masked, instead of sent.
 WHATSAPP_PROVIDER = env_str("WHATSAPP_PROVIDER", "console")
+
+# A local superuser can open the admin without setting up an authenticator first.
+ADMIN_REQUIRE_MFA = env_bool("ADMIN_REQUIRE_MFA", False)

@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.contrib import admin
 from django.http import FileResponse, HttpResponse
 from django.urls import include, path, re_path
 
@@ -20,6 +21,8 @@ urlpatterns = [
     path("api/", include("orgs.urls")),
     path("api/", include("fleet.urls")),
     path("api/", include("alerts.urls")),
+    path("api/", include("audit.urls")),
     path("api/", include("routing.urls")),
+    path(settings.ADMIN_URL, admin.site.urls),
     re_path(r"^(?!api/).*$", spa),
 ]
