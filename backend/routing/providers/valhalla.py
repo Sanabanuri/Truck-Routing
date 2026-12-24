@@ -14,8 +14,8 @@ from __future__ import annotations
 import requests
 from django.conf import settings
 
-from ..geo import METERS_PER_MILE, Coord, haversine_mi
-from . import ProviderError
+from ..geo import Coord, haversine_m
+from . import ProviderError, http
 from .base import RawRoute, RoutingProvider, VehicleProfile
 
 TIMEOUT_S = 30
@@ -84,7 +84,7 @@ def build_request(points: list[Coord], alternatives: int, vehicle: VehicleProfil
 
 
 def _segment_lengths_m(coords: list[Coord]) -> list[float]:
-    return [haversine_mi(a, b) * METERS_PER_MILE for a, b in zip(coords, coords[1:])]
+    return [haversine_m(a, b) for a, b in zip(coords, coords[1:])]
 
 
 def parse_trip(trip: dict) -> RawRoute:
@@ -117,7 +117,7 @@ def parse_trip(trip: dict) -> RawRoute:
         if coords:
             if shape and shape[0] != coords[-1]:
                 # Legs normally share their boundary point; bridge any gap so counts stay aligned.
-                seg_d.append(haversine_mi(coords[-1], shape[0]) * METERS_PER_MILE)
+                seg_d.append(haversine_m(coords[-1], shape[0]))
                 seg_t.append(0.0)
                 coords.append(shape[0])
             coords.extend(shape[1:])
@@ -144,7 +144,7 @@ def parse_response(data: dict) -> list[RawRoute]:
     return [parse_trip(t) for t in trips]
 
 
-def _error(resp: requests.Response) -> ProviderError:
+def _error(resp: http.Reply) -> ProviderError:
     try:
         body = resp.json()
     except ValueError:
@@ -163,11 +163,17 @@ class ValhallaRouter(RoutingProvider):
     def is_configured(self) -> bool:
         return bool(settings.VALHALLA_URL)
 
-    def route(self, points: list[Coord], alternatives: int, vehicle: VehicleProfile | None = None) -> list[RawRoute]:
+    def route(
+        self,
+        points: list[Coord],
+        alternatives: int,
+        vehicle: VehicleProfile | None = None,
+        timeout: float | None = None,
+    ) -> list[RawRoute]:
         body = build_request(points, alternatives, vehicle, settings.VALHALLA_COSTING)
         url = f"{settings.VALHALLA_URL.rstrip('/')}/route"
         try:
-            resp = requests.post(url, json=body, timeout=TIMEOUT_S, headers={"User-Agent": settings.HTTP_USER_AGENT})
+            resp = http.post(url, json=body, deadline_s=min(timeout or TIMEOUT_S, TIMEOUT_S))
         except requests.RequestException as exc:
             raise ProviderError("The truck routing service did not respond.", 502) from exc
         if resp.status_code != 200:

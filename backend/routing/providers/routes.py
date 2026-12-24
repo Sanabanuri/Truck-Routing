@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 
 from django.core.cache import cache
 
@@ -28,6 +29,11 @@ log = logging.getLogger(__name__)
 WANTED_ROUTES = 3
 MAX_DETOUR_RATIO = 1.6  # vs the fastest route's duration
 MAX_SHARED_ROAD = 0.8  # alternates sharing more than this are "the same route"
+# Time allowed for building extra routes through via points. A public server
+# that answers slowly must not hold the user (or a gunicorn worker) for
+# minutes: past the budget we return the routes we already have.
+VIA_BUDGET_S = 12.0
+MIN_VIA_TIMEOUT_S = 2.0
 CACHE_TTL_S = 60 * 30
 
 
@@ -57,7 +63,7 @@ def _routes_from(
     provider: RoutingProvider, origin: Coord, dest: Coord, vehicle: VehicleProfile | None
 ) -> list[RawRoute]:
     vkey = vehicle.cache_key() if vehicle else "-"
-    key = f"route:{provider.name}:{origin[0]:.4f},{origin[1]:.4f}:{dest[0]:.4f},{dest[1]:.4f}:{vkey}"
+    key = f"route:v2:{provider.name}:{origin[0]:.4f},{origin[1]:.4f}:{dest[0]:.4f},{dest[1]:.4f}:{vkey}"
     cached = cache.get(key)
     if cached is not None:
         return cached
@@ -69,13 +75,15 @@ def _routes_from(
 
     if len(routes) < WANTED_ROUTES:
         fastest = min(r.duration_s for r in routes)
+        deadline = time.monotonic() + VIA_BUDGET_S
         for via in _via_candidates(origin, dest):
-            if len(routes) >= WANTED_ROUTES:
+            remaining = deadline - time.monotonic()
+            if len(routes) >= WANTED_ROUTES or remaining < MIN_VIA_TIMEOUT_S:
                 break
             try:
-                found = provider.route([origin, via, dest], 1, vehicle)
+                found = provider.route([origin, via, dest], 1, vehicle, timeout=remaining)
             except ProviderError:
-                continue  # via point in a lake, no road nearby, etc.
+                continue  # via point in a lake, no road nearby, slow answer, etc.
             if not found:
                 continue
             candidate = found[0]
@@ -87,6 +95,7 @@ def _routes_from(
 
     for r in routes:
         r.provider = provider.name
+        r.truck_aware = provider.truck_aware and vehicle is not None
     routes.sort(key=lambda r: r.duration_s)
     cache.set(key, routes, CACHE_TTL_S)
     return routes

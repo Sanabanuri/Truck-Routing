@@ -9,10 +9,11 @@ import requests
 from django.conf import settings
 from django.core.cache import cache
 
-from . import ProviderError
+from . import ProviderError, http
 from .base import GeocodingProvider
 
 TIMEOUT_S = 8
+MAX_BYTES = 1024 * 1024  # a handful of place suggestions
 
 
 def _label(p: dict) -> tuple[str, str]:
@@ -35,17 +36,23 @@ def _search(query: str, limit: int = 6) -> list[dict]:
     # streets above major cities ("denv" -> "Denver Street, Nebraska").
     params = {"q": query, "limit": limit, "lang": "en"}
     try:
-        resp = requests.get(
-            settings.PHOTON_URL, params=params, timeout=TIMEOUT_S, headers={"User-Agent": settings.HTTP_USER_AGENT}
-        )
-        resp.raise_for_status()
+        resp = http.get(settings.PHOTON_URL, params=params, deadline_s=TIMEOUT_S, max_bytes=MAX_BYTES)
     except requests.RequestException as exc:
         raise ProviderError("Place search is unavailable right now.") from exc
+    if resp.status_code != 200:
+        raise ProviderError("Place search is unavailable right now.")
+    try:
+        features = resp.json().get("features", [])
+    except (ValueError, AttributeError) as exc:
+        raise ProviderError("Place search returned an unreadable answer.") from exc
     results = []
     seen = set()
-    for f in resp.json().get("features", []):
-        lon, lat = f["geometry"]["coordinates"]
-        name, region = _label(f["properties"])
+    for f in features:
+        try:
+            lon, lat = f["geometry"]["coordinates"]
+            name, region = _label(f["properties"])
+        except (KeyError, TypeError, ValueError):
+            continue  # one malformed feature must not hide the rest
         if not name or (name, region) in seen:
             continue
         seen.add((name, region))

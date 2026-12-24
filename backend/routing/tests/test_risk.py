@@ -1,100 +1,141 @@
 from django.test import SimpleTestCase
 
-from routing.risk import Risk, assess, intensity, rain_risk, snow_risk, wind_risk
+from routing import regions
+from routing.risk import Bands, LoadRule, Risk, assess, intensity
+from routing.tests.factories import calm
 
-LIGHT = 10_000
-HEAVY_30 = 35_000  # > 30,000 lb
-HEAVY_40 = 45_000  # > 40,000 lb
+PK = regions.PAKISTAN
+GCC = regions.UAE
+HEAVY = 40.0
+LIGHT = 8.0
 
 
-class WindBands(SimpleTestCase):
-    def test_bands_match_brief(self):
+class BandsTests(SimpleTestCase):
+    def test_lower_edge_belongs_to_the_more_severe_band(self):
+        b = Bands(10, 20, 30, no_travel=40)
+        cases = [(0, Risk.LOW), (9.9, Risk.LOW), (10, Risk.MODERATE), (20, Risk.HIGH), (30, Risk.SEVERE)]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(b.level(value), expected)
+
+    def test_no_travel_edge_is_strict_unless_inclusive(self):
+        self.assertEqual(Bands(10, 20, 30, no_travel=40).level(40), Risk.SEVERE)
+        self.assertEqual(Bands(10, 20, 30, no_travel=40).level(40.1), Risk.NO_TRAVEL)
+        self.assertEqual(Bands(10, 20, 30, no_travel=40, top_inclusive=True).level(40), Risk.NO_TRAVEL)
+
+    def test_without_no_travel_edge_the_factor_tops_out_at_severe(self):
+        self.assertEqual(Bands(10, 20, 30).level(10_000), Risk.SEVERE)
+
+    def test_descending_bands_for_visibility(self):
+        v = Bands(1000, 500, 200, no_travel=50, descending=True)
         cases = [
-            (0, Risk.LOW),
-            (24.9, Risk.LOW),
-            (25, Risk.MODERATE),
-            (34.9, Risk.MODERATE),
-            (35, Risk.HIGH),
-            (44.9, Risk.HIGH),
-            (45, Risk.SEVERE),
-            (54.9, Risk.SEVERE),
-            (55, Risk.NO_TRAVEL),
-            (70, Risk.NO_TRAVEL),
+            (20_000, Risk.LOW),
+            (1001, Risk.LOW),
+            (1000, Risk.MODERATE),
+            (500, Risk.HIGH),
+            (200, Risk.SEVERE),
+            (50, Risk.SEVERE),
+            (49, Risk.NO_TRAVEL),
         ]
-        for mph, expected in cases:
-            with self.subTest(mph=mph):
-                self.assertEqual(wind_risk(mph, LIGHT), expected)
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(v.level(value), expected)
+
+    def test_missing_reading_is_low_not_zero(self):
+        # A visibility of None must never read as 0 m (No Travel).
+        self.assertEqual(Bands(1000, 500, 200, no_travel=50, descending=True).level(None), Risk.LOW)
+
+    def test_rejects_unordered_edges(self):
+        with self.assertRaises(ValueError):
+            Bands(10, 5, 30)
+        with self.assertRaises(ValueError):
+            Bands(100, 200, 300, descending=True)
+        with self.assertRaises(ValueError):
+            Bands(10, 10, 30)
+        with self.assertRaises(ValueError):
+            Bands(40, 45, 48, floor=45)
+
+    def test_continuous_shading_stays_inside_bands(self):
+        b = Bands(10, 20, 30, no_travel=40)
+        self.assertEqual(b.continuous(0), 0.0)
+        self.assertAlmostEqual(b.continuous(15), 1.5)
+        self.assertEqual(b.continuous(100), 4.0)
+        self.assertEqual(Bands(10, 20, 30).continuous(1000), 3.99)
+        heat = Bands(42, 45, 48, floor=30)
+        self.assertEqual(heat.continuous(25), 0.0, "a normal day is unshaded")
 
 
-class LoadRules(SimpleTestCase):
-    def test_55_mph_is_no_travel_for_any_load(self):
-        for load in (0, LIGHT, HEAVY_40):
-            self.assertEqual(wind_risk(55, load), Risk.NO_TRAVEL)
+class AssessTests(SimpleTestCase):
+    def test_calm_weather_is_low_with_no_drivers(self):
+        a = assess(calm(), HEAVY, PK)
+        self.assertEqual(a.level, Risk.LOW)
+        self.assertEqual(a.drivers, ())
+        self.assertEqual(set(a.factors), {"wind", "rain", "snow", "visibility", "heat", "dust", "flood"})
 
-    def test_45_54_over_30k_is_no_travel(self):
-        self.assertEqual(wind_risk(45, 30_001), Risk.NO_TRAVEL)
-        self.assertEqual(wind_risk(54.9, HEAVY_30), Risk.NO_TRAVEL)
-
-    def test_45_54_at_exactly_30k_stays_severe(self):
-        self.assertEqual(wind_risk(50, 30_000), Risk.SEVERE)
-
-    def test_35_44_over_40k_is_severe(self):
-        self.assertEqual(wind_risk(35, 40_001), Risk.SEVERE)
-        self.assertEqual(wind_risk(44.9, HEAVY_40), Risk.SEVERE)
-
-    def test_35_44_between_30k_and_40k_stays_high(self):
-        self.assertEqual(wind_risk(40, HEAVY_30), Risk.HIGH)
-        self.assertEqual(wind_risk(40, 40_000), Risk.HIGH)
-
-    def test_load_does_not_change_lower_bands(self):
-        self.assertEqual(wind_risk(30, 80_000), Risk.MODERATE)
-
-
-class PrecipBands(SimpleTestCase):
-    def test_rain_shared_edges_go_to_more_severe_band(self):
-        cases = [
-            (0.09, Risk.LOW),
-            (0.10, Risk.MODERATE),
-            (0.25, Risk.HIGH),
-            (0.50, Risk.SEVERE),
-            (1.00, Risk.SEVERE),
-            (1.01, Risk.NO_TRAVEL),
-        ]
-        for v, expected in cases:
-            with self.subTest(rain=v):
-                self.assertEqual(rain_risk(v), expected)
-
-    def test_snow(self):
-        cases = [
-            (0.49, Risk.LOW),
-            (0.5, Risk.MODERATE),
-            (1.0, Risk.HIGH),
-            (2.0, Risk.SEVERE),
-            (3.0, Risk.SEVERE),
-            (3.01, Risk.NO_TRAVEL),
-        ]
-        for v, expected in cases:
-            with self.subTest(snow=v):
-                self.assertEqual(snow_risk(v), expected)
-
-
-class Assess(SimpleTestCase):
-    def test_worst_condition_wins_and_is_named(self):
-        a = assess(wind_mph=10, rain_in_hr=0.3, snow_in_hr=0.6, load_lb=LIGHT)
-        self.assertEqual(a.level, Risk.HIGH)
-        self.assertEqual(a.drivers, ("rain",))
-
-    def test_load_adjustment_is_flagged(self):
-        a = assess(wind_mph=40, rain_in_hr=0, snow_in_hr=0, load_lb=HEAVY_40)
+    def test_worst_factor_sets_the_level_and_is_named(self):
+        a = assess(calm(visibility_m=150, temp_c=46), HEAVY, PK)
         self.assertEqual(a.level, Risk.SEVERE)
-        self.assertTrue(a.load_adjusted)
+        self.assertEqual(a.drivers, ("visibility",))
+        self.assertEqual(a.factors["heat"], Risk.HIGH)
 
-    def test_calm_has_no_drivers(self):
-        self.assertEqual(assess(5, 0, 0, LIGHT).drivers, ())
+    def test_ties_name_every_driver(self):
+        a = assess(calm(rain_mm_hr=9, temp_c=45.5), HEAVY, PK)
+        self.assertEqual(a.level, Risk.HIGH)
+        self.assertEqual(a.drivers, ("rain", "heat"))
 
-    def test_intensity_stays_inside_classified_band(self):
-        for wind, rain, snow, load in [(40, 0, 0, HEAVY_40), (10, 0.3, 0, LIGHT), (0, 1.0, 0, LIGHT), (60, 0, 0, 0)]:
-            level = assess(wind, rain, snow, load).level
-            v = intensity(wind, rain, snow, load)
-            self.assertGreaterEqual(v, level)
-            self.assertLess(v, level + 1)
+    def test_dense_fog_is_no_travel(self):
+        self.assertEqual(assess(calm(visibility_m=30), HEAVY, PK).level, Risk.NO_TRAVEL)
+
+    def test_fog_code_without_visibility_counts_as_moderate(self):
+        a = assess(calm(visibility_m=None, code=45), HEAVY, PK)
+        self.assertEqual(a.factors["visibility"], Risk.MODERATE)
+
+    def test_gusts_raise_wind(self):
+        self.assertEqual(assess(calm(wind_kmh=20, gust_kmh=80), HEAVY, PK).factors["wind"], Risk.HIGH)
+
+    def test_gcc_heat_thresholds_are_higher_than_pakistan(self):
+        wx = calm(temp_c=47)
+        self.assertEqual(assess(wx, HEAVY, PK).factors["heat"], Risk.HIGH)
+        self.assertEqual(assess(wx, HEAVY, GCC).factors["heat"], Risk.MODERATE)
+
+    def test_gcc_flags_flash_flood_rain_earlier(self):
+        wx = calm(flood_mm_6h=32)
+        self.assertEqual(assess(wx, HEAVY, PK).factors["flood"], Risk.MODERATE)
+        self.assertEqual(assess(wx, HEAVY, GCC).factors["flood"], Risk.HIGH)
+
+    def test_dust_storm(self):
+        self.assertEqual(assess(calm(dust_ugm3=2500), HEAVY, GCC).level, Risk.NO_TRAVEL)
+        self.assertEqual(assess(calm(dust_ugm3=None), HEAVY, GCC).factors["dust"], Risk.LOW)
+
+
+class LoadRuleTests(SimpleTestCase):
+    def test_light_vehicle_in_high_wind_becomes_severe(self):
+        wx = calm(wind_kmh=60)
+        heavy, light = assess(wx, HEAVY, PK), assess(wx, LIGHT, PK)
+        self.assertEqual(heavy.factors["wind"], Risk.HIGH)
+        self.assertFalse(heavy.load_adjusted)
+        self.assertEqual(light.factors["wind"], Risk.SEVERE)
+        self.assertTrue(light.load_adjusted)
+
+    def test_light_vehicle_in_severe_wind_is_no_travel(self):
+        self.assertEqual(assess(calm(wind_kmh=75), LIGHT, PK).level, Risk.NO_TRAVEL)
+
+    def test_weight_limit_is_inclusive(self):
+        self.assertTrue(assess(calm(wind_kmh=60), regions.LIGHT_VEHICLE_T, PK).load_adjusted)
+        self.assertFalse(assess(calm(wind_kmh=60), regions.LIGHT_VEHICLE_T + 0.1, PK).load_adjusted)
+
+    def test_min_weight_rule(self):
+        rule = LoadRule(at=Risk.HIGH, raise_to=Risk.SEVERE, min_gross_t=20)
+        self.assertTrue(rule.applies(Risk.HIGH, 25))
+        self.assertFalse(rule.applies(Risk.HIGH, 20))
+        self.assertFalse(rule.applies(Risk.MODERATE, 25))
+
+
+class IntensityTests(SimpleTestCase):
+    def test_intensity_stays_inside_the_classified_band(self):
+        for wx, gross in [(calm(), HEAVY), (calm(wind_kmh=60), LIGHT), (calm(visibility_m=120), HEAVY)]:
+            level = int(assess(wx, gross, PK).level)
+            value = intensity(wx, gross, PK)
+            with self.subTest(wx=wx, gross=gross):
+                self.assertGreaterEqual(value, level)
+                self.assertLess(value, level + 1)

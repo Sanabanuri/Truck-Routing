@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path("health", views.health),
+    path("regions", views.regions_view),
     path("geocode", views.geocode_view),
     path("plan", views.plan_view),
     path("heatmap", views.heatmap_view),

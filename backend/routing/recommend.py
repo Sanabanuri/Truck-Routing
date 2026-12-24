@@ -1,85 +1,77 @@
-"""Pick the best route using the brief's order of preference.
+"""Pick the best route in a fixed order of preference.
 
-1. Fewest Severe miles  2. Fewest High miles  3. Lowest average risk
-4. Shortest travel time
+1. No "No Travel" distance (any is disqualifying)
+2. Fewest Severe km  3. Fewest High km  4. Lowest average risk
+5. Shortest travel time
 
-The brief doesn't rank "No Travel" miles. We treat any No Travel mile as
-disqualifying: such a route can never be recommended over one without, and
-if every route has some, nothing is recommended and the UI says so.
+If every route has some No Travel distance, nothing is recommended and the
+UI suggests a later departure.
 
-Miles are compared to 0.1 mi and average risk to 0.001 so floating-point
+Distances are compared to 0.1 km and average risk to 0.001 so floating-point
 noise can't decide between two routes that are effectively tied.
+
+The result is structured (reason codes and numbers, not sentences) so the
+client can phrase it in the user's language.
 """
 
 from __future__ import annotations
 
 
-def _mins(hours: float) -> str:
-    total = round(hours * 60)
-    h, m = divmod(total, 60)
-    return f"{h} h {m:02d} min" if h else f"{m} min"
-
-
 def rank_key(route: dict) -> tuple:
     s = route["summary"]
-    mb = s["miles_by_level"]
+    kb = s["km_by_level"]
     return (
-        mb["no_travel"] > 0,
-        round(mb["severe"], 1),
-        round(mb["high"], 1),
+        kb["no_travel"] > 0,
+        round(kb["severe"], 1),
+        round(kb["high"], 1),
         round(s["avg_risk"] if s["avg_risk"] is not None else 99, 3),
         route["duration_hours"],
     )
 
 
-def _why(best: dict, other: dict) -> str:
-    """One sentence naming the first criterion that separates the two."""
+def _why(best: dict, other: dict) -> dict:
+    """The first criterion that separates `other` from `best`."""
     b, o = best["summary"], other["summary"]
-    bm, om = b["miles_by_level"], o["miles_by_level"]
-    if (om["no_travel"] > 0) != (bm["no_travel"] > 0):
-        return f"{other['name']} crosses {om['no_travel']:.0f} mi of No Travel conditions."
-    if round(bm["severe"], 1) != round(om["severe"], 1):
-        return f"{other['name']} has more Severe miles ({om['severe']:.0f} vs {bm['severe']:.0f})."
-    if round(bm["high"], 1) != round(om["high"], 1):
-        return f"Same Severe miles; {other['name']} has more High miles ({om['high']:.0f} vs {bm['high']:.0f})."
+    bk, ok = b["km_by_level"], o["km_by_level"]
+    if (ok["no_travel"] > 0) != (bk["no_travel"] > 0):
+        return {"reason": "no_travel", "value": ok["no_travel"], "best": bk["no_travel"]}
+    for level in ("severe", "high"):
+        if round(bk[level], 1) != round(ok[level], 1):
+            return {"reason": level, "value": ok[level], "best": bk[level]}
     if round(b["avg_risk"] or 0, 3) != round(o["avg_risk"] or 0, 3):
-        return (
-            f"Same Severe and High miles; {other['name']} has a higher average risk "
-            f"({o['avg_risk']:.2f} vs {b['avg_risk']:.2f})."
-        )
+        return {"reason": "avg_risk", "value": o["avg_risk"], "best": b["avg_risk"]}
     diff = other["duration_hours"] - best["duration_hours"]
     if abs(diff) < 1 / 60:
-        return f"{other['name']} is equivalent; listed second only by order."
-    return f"Same weather risk; {other['name']} takes {_mins(diff)} longer."
+        return {"reason": "equivalent", "value": 0, "best": 0}
+    return {"reason": "slower", "value": round(diff, 2), "best": 0}
 
 
 def recommend(routes: list[dict]) -> dict:
     if not routes:
-        return {"route_id": None, "status": "no_routes", "headline": "No routes found.", "ranking": [], "why_not": {}}
+        return {"route_id": None, "status": "no_routes", "headline": None, "ranking": [], "why_not": {}}
     ranked = sorted(routes, key=rank_key)
     best = ranked[0]
     ranking = [r["id"] for r in ranked]
-    if best["summary"]["miles_by_level"]["no_travel"] > 0:
+    kb = best["summary"]["km_by_level"]
+    if kb["no_travel"] > 0:
         return {
             "route_id": None,
             "status": "no_safe_route",
-            "headline": "Every route crosses No Travel conditions at your arrival times. Consider a later departure.",
+            "headline": {"kind": "no_safe_route", "km": kb["no_travel"], "fastest_of_equal": False},
             "ranking": ranking,
             "why_not": {},
         }
-    mb = best["summary"]["miles_by_level"]
-    if mb["severe"] == 0 and mb["high"] == 0:
-        headline = "No High or Severe weather expected on this route"
-    elif mb["severe"] == 0:
-        headline = f"No Severe weather; {mb['high']:.0f} mi of High risk"
+    if kb["severe"] == 0 and kb["high"] == 0:
+        headline = {"kind": "clear", "km": 0}
+    elif kb["severe"] == 0:
+        headline = {"kind": "high_only", "km": kb["high"]}
     else:
-        headline = f"Least severe exposure: {mb['severe']:.0f} mi Severe"
-    if len(ranked) > 1 and rank_key(ranked[1])[:4] == rank_key(best)[:4]:
-        headline += ", and the fastest of the equally safe routes"
+        headline = {"kind": "least_severe", "km": kb["severe"]}
+    headline["fastest_of_equal"] = len(ranked) > 1 and rank_key(ranked[1])[:4] == rank_key(best)[:4]
     return {
         "route_id": best["id"],
         "status": "ok",
-        "headline": headline + ".",
+        "headline": headline,
         "ranking": ranking,
         "why_not": {r["id"]: _why(best, r) for r in ranked[1:]},
     }

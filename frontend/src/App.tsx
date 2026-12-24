@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckpointList } from "./components/CheckpointList";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { DepartureOptions } from "./components/DepartureOptions";
 import { PlanningLoader } from "./components/PlanningLoader";
 import { tripFromQuery, tripToQuery } from "./lib/share";
@@ -12,7 +13,8 @@ import { RiskRules } from "./components/RiskRules";
 import { RouteCard } from "./components/RouteCard";
 import { TripForm } from "./components/TripForm";
 import { api } from "./lib/api";
-import { RISK, RISK_KEYS, shortPlace, when } from "./lib/format";
+import { RISK, RISK_KEYS, km, routeName, shortPlace, tonnes, when } from "./lib/format";
+import { headlineText } from "./lib/risk";
 import { Swatch } from "./components/ui";
 import type { Checkpoint, Heatmap, Plan, PlanRequest } from "./types";
 
@@ -31,6 +33,8 @@ function useIsNarrow() {
 interface PanelProps {
   plan: Plan | null;
   lastRequest: PlanRequest | null;
+  /** The trip being planned right now (e.g. opened from a shared link). */
+  pending: PlanRequest | null;
   busy: boolean;
   error: string | null;
   editing: boolean;
@@ -70,6 +74,9 @@ function CopyLink() {
 const Panel = memo(function Panel(p: PanelProps) {
   const { t } = useTranslation();
   const { plan, lastRequest, busy, error, editing, selectedId } = p;
+  // While a trip is being planned the form shows it, so a shared link (or a
+  // failed attempt) never leaves the user looking at an empty form.
+  const formTrip = (busy || error ? p.pending : null) ?? lastRequest;
   const rec = plan?.recommendation;
   const ranked = plan && rec ? rec.ranking.map((id) => plan.routes.find((r) => r.id === id)!) : [];
   const selected = plan?.routes.find((r) => r.id === selectedId) ?? null;
@@ -88,51 +95,82 @@ const Panel = memo(function Panel(p: PanelProps) {
           <p className="mt-0.5 text-[12.5px] text-muted">{t("brand.tagline")}</p>
         </div>
         <div className="ms-auto flex items-center gap-2">
-        <LanguageSwitcher />
-        <button
-          type="button"
-          onClick={p.onToggleTheme}
-          aria-label={p.theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
-          title={p.theme === "dark" ? t("theme.light") : t("theme.dark")}
-          className="grid size-9 place-items-center rounded-lg border border-line-2 text-ink-2 transition hover:border-ink-2 hover:text-ink"
-        >
-          {p.theme === "dark" ? (
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-              <circle cx="12" cy="12" r="4.2" />
-              <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
-              <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
-            </svg>
-          )}
-        </button>
+          <LanguageSwitcher />
+          <button
+            type="button"
+            onClick={p.onToggleTheme}
+            aria-label={p.theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
+            title={p.theme === "dark" ? t("theme.light") : t("theme.dark")}
+            className="grid size-9 place-items-center rounded-lg border border-line-2 text-ink-2 transition hover:border-ink-2 hover:text-ink"
+          >
+            {p.theme === "dark" ? (
+              <svg
+                viewBox="0 0 24 24"
+                width="17"
+                height="17"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden
+              >
+                <circle cx="12" cy="12" r="4.2" />
+                <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                width="17"
+                height="17"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+              </svg>
+            )}
+          </button>
         </div>
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 pb-6 pt-4 [scrollbar-color:var(--color-line-2)_transparent] [scrollbar-width:thin] md:px-5">
         <div hidden={!showForm}>
           {/* Remount when a trip arrives from a link or a departure option, so the form shows it. */}
-          <TripForm key={lastRequest ? tripToQuery(lastRequest) : "new"} initial={lastRequest} busy={busy} onSubmit={p.onSubmit} />
+          <TripForm
+            key={formTrip ? tripToQuery(formTrip) : "new"}
+            initial={formTrip}
+            busy={busy}
+            onSubmit={p.onSubmit}
+          />
         </div>
 
         {!showForm && lastRequest && (
           <div className="flex items-center justify-between gap-3 rounded-[10px] bg-sand px-3.5 py-3">
             <div>
               <strong className="block font-display text-lg font-semibold">
-                {shortPlace(lastRequest.origin.label)} <span aria-hidden className="inline-block rtl:-scale-x-100">→</span> {shortPlace(lastRequest.destination.label)}
+                {shortPlace(lastRequest.origin.label)}{" "}
+                <span aria-hidden className="inline-block rtl:-scale-x-100">
+                  →
+                </span>{" "}
+                {shortPlace(lastRequest.destination.label)}
               </strong>
               <span className="text-[12.5px] text-ink-2">
                 {t("trip.summary", {
                   when: when(lastRequest.departure),
-                  load: lastRequest.load_lb.toLocaleString(),
-                  interval: lastRequest.interval_mi,
+                  weight: tonnes(lastRequest.vehicle.gross_weight_t),
+                  interval: km(lastRequest.interval_km),
                 })}
               </span>
             </div>
             <div className="flex shrink-0 gap-1.5">
               <CopyLink />
-              <button type="button" onClick={p.onEdit} className="whitespace-nowrap rounded-[7px] border border-line-2 bg-card px-3 py-1.5 font-medium hover:border-ink-2">
+              <button
+                type="button"
+                onClick={p.onEdit}
+                className="whitespace-nowrap rounded-[7px] border border-line-2 bg-card px-3 py-1.5 font-medium hover:border-ink-2"
+              >
                 {t("trip.edit")}
               </button>
             </div>
@@ -148,23 +186,37 @@ const Panel = memo(function Panel(p: PanelProps) {
         {busy && !plan && (
           <div className="mt-4 flex flex-col gap-2.5" aria-hidden>
             {[0, 1, 2].map((i) => (
-              <div key={i} className="h-[132px] animate-shimmer rounded-[10px] bg-[linear-gradient(90deg,var(--color-sand)_0%,var(--color-panel)_40%,var(--color-sand)_80%)] bg-size-[200%_100%]" />
+              <div
+                key={i}
+                className="h-[132px] animate-shimmer rounded-[10px] bg-[linear-gradient(90deg,var(--color-sand)_0%,var(--color-panel)_40%,var(--color-sand)_80%)] bg-size-[200%_100%]"
+              />
             ))}
           </div>
         )}
 
         {plan && rec && (
-          <section aria-live="polite" className={`mt-3.5 animate-rise transition-opacity ${busy ? "pointer-events-none opacity-50" : ""}`}>
+          <section
+            aria-live="polite"
+            className={`mt-3.5 animate-rise transition-opacity ${busy ? "pointer-events-none opacity-50" : ""}`}
+          >
             <div className={`rounded-[10px] px-3.5 py-3 text-white ${rec.status === "ok" ? "bg-sign" : "bg-plum"}`}>
               <span className="font-display text-xl font-bold tracking-[0.01em]">
                 {rec.status === "ok"
-                  ? t("recommendation.take", { name: plan.routes.find((r) => r.id === rec.route_id)?.name })
+                  ? t("recommendation.take", {
+                      name: routeName(plan.routes.find((r) => r.id === rec.route_id)?.name ?? ""),
+                    })
                   : t("recommendation.hold")}
               </span>
-              <p className="mt-0.5 text-white/85">{rec.headline}</p>
+              {rec.headline && <p className="mt-0.5 text-white/85">{headlineText(rec.headline)}</p>}
             </div>
 
-            <DepartureOptions options={plan.departure_options} onPick={p.onPickDeparture} disabled={busy} />
+            <DepartureOptions
+              options={plan.departure_options}
+              best={plan.best_departure}
+              tz={plan.routes[0]?.origin_tz}
+              onPick={p.onPickDeparture}
+              disabled={busy}
+            />
 
             <div className="mt-3 flex flex-col gap-2.5">
               {ranked.map((r, i) => (
@@ -184,9 +236,16 @@ const Panel = memo(function Panel(p: PanelProps) {
             {selected && (
               <div className="mt-5">
                 <div className="flex items-baseline justify-between gap-2 border-b border-line pb-2">
-                  <h2 className="font-display text-lg font-semibold">{t("checkpoints.heading", { name: selected.name })}</h2>
+                  <h2 className="font-display text-lg font-semibold">
+                    {t("checkpoints.heading", {
+                      name: routeName(selected.name),
+                    })}
+                  </h2>
                   <span className="text-xs text-muted">
-                    {t("checkpoints.count", { n: selected.checkpoints.length, interval: plan.request.interval_mi })}
+                    {t("checkpoints.count", {
+                      n: selected.checkpoints.length,
+                      interval: km(plan.request.interval_km),
+                    })}
                   </span>
                 </div>
                 <CheckpointList
@@ -200,7 +259,7 @@ const Panel = memo(function Panel(p: PanelProps) {
           </section>
         )}
 
-        <RiskRules />
+        <RiskRules profile={plan?.region} fallback={lastRequest?.region} />
         <footer className="mt-4 text-[11px] text-muted">{t("footer.credits")}</footer>
       </div>
     </aside>
@@ -254,7 +313,8 @@ export default function App() {
         .heatmap(
           result.routes.map((r) => r.corridor),
           result.request.departure,
-          result.request.load_lb,
+          result.request.vehicle.gross_weight_t,
+          result.request.region,
           ctrl.signal,
         )
         .then((h) => {
@@ -302,6 +362,7 @@ export default function App() {
       <Panel
         plan={plan}
         lastRequest={lastRequest}
+        pending={pending}
         busy={busy}
         error={error}
         editing={editing}
@@ -319,22 +380,35 @@ export default function App() {
       />
       {/* The map keeps left-to-right placement in every language: its controls never flip. */}
       <main className="relative min-h-0 min-w-0 max-md:row-start-1">
-        <MapView
-          plan={plan}
-          selectedId={selectedId}
-          hoveredRouteId={hoveredRouteId}
-          heatmap={heatmap}
-          showHeatmap={showHeatmap}
-          hour={hour}
-          activeCheckpoint={activeCheckpoint}
-          focus={focus}
-          bottomInset={bottomInset}
-          theme={theme}
-          onSelectRoute={onSelect}
-          onHoverCheckpoint={setActiveCheckpoint}
-        />
-        {busy && <PlanningLoader from={pending?.origin.label.split(",")[0]} to={pending?.destination.label.split(",")[0]} />}
-        <div aria-label={t("legend.label")} className="absolute left-3 top-3 flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-panel/95 px-3 py-1.5 text-xs font-medium shadow-card backdrop-blur max-md:right-14 max-md:text-[11px]">
+        <ErrorBoundary
+          fallback={
+            <div role="alert" className="grid h-full place-items-center bg-sand/40 p-6 text-center text-sm text-ink-2">
+              {t("map.failed")}
+            </div>
+          }
+        >
+          <MapView
+            plan={plan}
+            selectedId={selectedId}
+            hoveredRouteId={hoveredRouteId}
+            heatmap={heatmap}
+            showHeatmap={showHeatmap}
+            hour={hour}
+            activeCheckpoint={activeCheckpoint}
+            focus={focus}
+            bottomInset={bottomInset}
+            theme={theme}
+            onSelectRoute={onSelect}
+            onHoverCheckpoint={setActiveCheckpoint}
+          />
+        </ErrorBoundary>
+        {busy && (
+          <PlanningLoader from={pending?.origin.label.split(",")[0]} to={pending?.destination.label.split(",")[0]} />
+        )}
+        <div
+          aria-label={t("legend.label")}
+          className="absolute left-3 top-3 flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-panel/95 px-3 py-1.5 text-xs font-medium shadow-card backdrop-blur max-md:right-14 max-md:text-[11px]"
+        >
           {RISK_KEYS.map((k) => (
             <span key={k} className="inline-flex items-center gap-1.5">
               <Swatch color={RISK[k].color} />

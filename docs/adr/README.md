@@ -7,5 +7,6 @@ a later decision supersedes an earlier one with a new record.
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-self-hosted-valhalla-osm-routing.md) | Self-hosted Valhalla as the default router, behind provider interfaces | Accepted |
+| [0002](0002-region-risk-profiles.md) | Region risk profiles and a metric engine | Accepted |
 
 New record: copy the structure of 0001 and use the next number.

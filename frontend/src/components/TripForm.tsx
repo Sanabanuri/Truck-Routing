@@ -1,35 +1,41 @@
-import { useState } from "react";
-import { nextHour, toLocalInput } from "../lib/format";
-import type { Place, PlanRequest } from "../types";
+import { useEffect, useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { duration, nextHour, num, toLocalInput, tonnes, tzName } from "../lib/format";
+import { api } from "../lib/api";
+import { REGION_CODES, useRegionProfiles } from "../lib/regions";
+import { DEFAULT_VEHICLE } from "../lib/share";
+import type { IntervalKm, Place, PlanRequest, RegionCode } from "../types";
 import { PlaceInput } from "./PlaceInput";
 import { Spinner, Toggle, inputCls, labelCls } from "./ui";
 
-const INTERVALS = [10, 25, 50] as const;
-const LOAD_PRESETS = [
-  { lb: 25_000, note: "Light" },
-  { lb: 38_000, note: "Mid" },
-  { lb: 45_000, note: "Heavy" },
-];
+const INTERVALS: IntervalKm[] = [10, 25, 50];
+const MAX_DAYS_AHEAD = 5;
 
-const EXAMPLES: Array<{ label: string; origin: Place; destination: Place }> = [
+/** Typical trucks on Pakistani and GCC roads. */
+const PRESETS = [
+  { id: "light", weight: 7.5, height: 3.2, axles: 2 },
+  { id: "rigid", weight: 25, height: 3.8, axles: 3 },
+  { id: "trailer", weight: 40, height: 4.2, axles: 5 },
+  { id: "heavy", weight: 60, height: 4.5, axles: 6 },
+] as const;
+
+const EXAMPLES: Array<{ origin: Place; destination: Place }> = [
   {
-    label: "Denver → Salt Lake City",
-    origin: { name: "Denver", region: "Colorado, US", lat: 39.7392, lon: -104.9903 },
-    destination: { name: "Salt Lake City", region: "Utah, US", lat: 40.7608, lon: -111.891 },
+    origin: { name: "Karachi", region: "Sindh, PK", lat: 24.8607, lon: 67.0011 },
+    destination: { name: "Lahore", region: "Punjab, PK", lat: 31.5204, lon: 74.3587 },
   },
   {
-    label: "Chicago → Memphis",
-    origin: { name: "Chicago", region: "Illinois, US", lat: 41.8781, lon: -87.6298 },
-    destination: { name: "Memphis", region: "Tennessee, US", lat: 35.1495, lon: -90.049 },
+    origin: { name: "Lahore", region: "Punjab, PK", lat: 31.5204, lon: 74.3587 },
+    destination: { name: "Islamabad", region: "PK", lat: 33.6844, lon: 73.0479 },
   },
   {
-    label: "Dallas → Denver",
-    origin: { name: "Dallas", region: "Texas, US", lat: 32.7767, lon: -96.797 },
-    destination: { name: "Denver", region: "Colorado, US", lat: 39.7392, lon: -104.9903 },
+    origin: { name: "Dubai", region: "AE", lat: 25.2048, lon: 55.2708 },
+    destination: { name: "Riyadh", region: "SA", lat: 24.7136, lon: 46.6753 },
   },
 ];
 
 const errorCls = "-mt-1 text-[12.5px] text-danger";
+const unitCls = "pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-[13px] text-muted";
 
 interface Props {
   initial?: PlanRequest | null;
@@ -42,52 +48,116 @@ function toPlace(p: PlanRequest["origin"]): Place {
   return { name: name.trim(), region: region.join(",").trim(), lat: p.lat, lon: p.lon };
 }
 
+const label = (p: Place) => [p.name, p.region].filter(Boolean).join(", ");
+
+/** Parse a decimal typed with either separator; NaN when empty or invalid. */
+function decimal(v: string): number {
+  const s = v.trim().replace(",", ".");
+  return s === "" ? Number.NaN : Number(s);
+}
+
+function inRange(n: number, min: number, max: number) {
+  return Number.isFinite(n) && n >= min && n <= max;
+}
+
 export function TripForm({ initial, busy, onSubmit }: Props) {
+  const { t } = useTranslation();
+  const ids = useId();
+  const profiles = useRegionProfiles();
   const [origin, setOrigin] = useState<Place | null>(initial ? toPlace(initial.origin) : null);
   const [destination, setDestination] = useState<Place | null>(initial ? toPlace(initial.destination) : null);
   const [departure, setDeparture] = useState(() => toLocalInput(initial ? new Date(initial.departure) : nextHour()));
-  const [load, setLoad] = useState(initial ? String(initial.load_lb) : "38000");
-  const [intervalMi, setIntervalMi] = useState<(typeof INTERVALS)[number]>(initial?.interval_mi ?? 25);
-  const [hos, setHos] = useState(initial?.hos ?? true);
+  const v = initial?.vehicle ?? DEFAULT_VEHICLE;
+  const [weight, setWeight] = useState(String(v.gross_weight_t));
+  const [height, setHeight] = useState(v.height_m != null ? String(v.height_m) : "");
+  const [axles, setAxles] = useState(v.axle_count != null ? String(v.axle_count) : "");
+  const [hazmat, setHazmat] = useState(v.hazmat);
+  const [intervalKm, setIntervalKm] = useState<IntervalKm>(initial?.interval_km ?? 25);
+  const [restStops, setRestStops] = useState(initial?.rest_stops ?? true);
+  const [region, setRegion] = useState<RegionCode | "auto">(initial?.region ?? "auto");
+  const [detected, setDetected] = useState<RegionCode | null>(null);
   const [touched, setTouched] = useState(false);
 
-  const loadNum = Number(load.replace(/,/g, ""));
-  const loadValid = load.trim() !== "" && Number.isFinite(loadNum) && loadNum >= 0 && loadNum <= 200_000;
+  // Show which profile "automatic" resolves to for the chosen origin.
+  useEffect(() => {
+    if (!origin) {
+      setDetected(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    api.detectRegion(origin.lat, origin.lon, ctrl.signal).then(setDetected, () => undefined);
+    return () => ctrl.abort();
+  }, [origin]);
+
+  const weightNum = decimal(weight);
+  const heightNum = decimal(height);
+  const axlesNum = decimal(axles);
+  const weightValid = inRange(weightNum, 1, 100);
+  const heightValid = height.trim() === "" || inRange(heightNum, 1.5, 5.5);
+  const axlesValid = axles.trim() === "" || (inRange(axlesNum, 2, 12) && Number.isInteger(axlesNum));
   const departDate = new Date(departure);
   const now = Date.now();
   const departValid =
     !Number.isNaN(departDate.getTime()) &&
     departDate.getTime() > now - 60 * 60 * 1000 &&
-    departDate.getTime() < now + 5 * 24 * 60 * 60 * 1000;
-  const ready = origin && destination && loadValid && departValid;
+    departDate.getTime() < now + MAX_DAYS_AHEAD * 24 * 60 * 60 * 1000;
+  const ready = origin && destination && weightValid && heightValid && axlesValid && departValid;
+
+  const effective = region === "auto" ? detected : region;
+  const policy = profiles?.find((p) => p.code === effective)?.rest;
+  const activePreset = PRESETS.find((p) => p.weight === weightNum && p.height === heightNum && p.axles === axlesNum);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setTouched(true);
     if (!ready || busy) return;
     onSubmit({
-      origin: { lat: origin.lat, lon: origin.lon, label: [origin.name, origin.region].filter(Boolean).join(", ") },
-      destination: {
-        lat: destination.lat,
-        lon: destination.lon,
-        label: [destination.name, destination.region].filter(Boolean).join(", "),
-      },
+      origin: { lat: origin.lat, lon: origin.lon, label: label(origin) },
+      destination: { lat: destination.lat, lon: destination.lon, label: label(destination) },
       departure: departDate.toISOString(),
-      load_lb: loadNum,
-      interval_mi: intervalMi,
-      hos,
+      vehicle: {
+        gross_weight_t: weightNum,
+        ...(height.trim() !== "" && { height_m: heightNum }),
+        ...(axles.trim() !== "" && { axle_count: axlesNum }),
+        hazmat,
+      },
+      interval_km: intervalKm,
+      rest_stops: restStops,
+      ...(region !== "auto" && { region }),
     });
   };
+
+  const numberInput = (
+    id: string,
+    value: string,
+    set: (s: string) => void,
+    unit: string,
+    invalid: boolean,
+    mode: "decimal" | "numeric" = "decimal",
+  ) => (
+    <div className="relative">
+      <input
+        id={id}
+        inputMode={mode}
+        value={value}
+        onChange={(e) => set(e.target.value.replace(mode === "numeric" ? /[^\d]/g : /[^\d.,]/g, "").slice(0, 6))}
+        aria-invalid={touched && invalid}
+        dir="ltr"
+        className={`${inputCls} tabular-nums ${unit ? "pe-8" : ""}`}
+      />
+      {unit && <span className={unitCls}>{unit}</span>}
+    </div>
+  );
 
   return (
     <form className="flex flex-col gap-3" onSubmit={submit} noValidate>
       <div className="relative flex flex-col gap-2">
-        <PlaceInput label="From" marker="origin" value={origin} onChange={setOrigin} placeholder="City or address" />
+        <PlaceInput label={t("form.from")} marker="origin" value={origin} onChange={setOrigin} placeholder={t("form.placePlaceholder")} />
         <button
           type="button"
-          title="Swap origin and destination"
-          aria-label="Swap origin and destination"
-          className="absolute right-2 top-[52px] z-10 grid size-7 place-items-center rounded-full border border-line-2 bg-panel text-sm text-ink-2 transition hover:rotate-180 hover:bg-amber-soft"
+          title={t("form.swap")}
+          aria-label={t("form.swap")}
+          className="absolute end-2 top-[52px] z-10 grid size-7 place-items-center rounded-full border border-line-2 bg-panel text-sm text-ink-2 transition hover:rotate-180 hover:bg-amber-soft"
           onClick={() => {
             setOrigin(destination);
             setDestination(origin);
@@ -95,85 +165,139 @@ export function TripForm({ initial, busy, onSubmit }: Props) {
         >
           ⇅
         </button>
-        <PlaceInput label="To" marker="destination" value={destination} onChange={setDestination} placeholder="City or address" />
+        <PlaceInput label={t("form.to")} marker="destination" value={destination} onChange={setDestination} placeholder={t("form.placePlaceholder")} />
       </div>
-      {touched && (!origin || !destination) && <p className={errorCls}>Pick both places from the suggestions.</p>}
+      {touched && (!origin || !destination) && <p className={errorCls}>{t("form.pickBoth")}</p>}
 
-      <div className="flex gap-2.5">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <label htmlFor="departure" className={labelCls}>
-            Departure
+      <div className="grid grid-cols-[1.15fr_1fr] gap-2.5">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor={`${ids}-departure`} className={labelCls}>
+            {t("form.departure")}
           </label>
           <input
-            id="departure"
+            id={`${ids}-departure`}
             type="datetime-local"
             value={departure}
             min={toLocalInput(new Date())}
             onChange={(e) => setDeparture(e.target.value)}
             aria-invalid={touched && !departValid}
+            aria-describedby={`${ids}-tz`}
             className={inputCls}
           />
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <label htmlFor="load" className={labelCls}>
-            Load weight
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor={`${ids}-region`} className={labelCls}>
+            {t("form.region")}
           </label>
-          <div className="relative">
-            <input
-              id="load"
-              inputMode="numeric"
-              value={load}
-              onChange={(e) => setLoad(e.target.value.replace(/[^\d,]/g, ""))}
-              aria-invalid={touched && !loadValid}
-              className={`${inputCls} pr-8 tabular-nums`}
-            />
-            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-muted">lb</span>
-          </div>
+          <select
+            id={`${ids}-region`}
+            value={region}
+            onChange={(e) => setRegion(e.target.value as RegionCode | "auto")}
+            className={`${inputCls} cursor-pointer pe-2`}
+          >
+            <option value="auto">
+              {detected ? t("form.regionAuto", { name: t(`regions.${detected}`) }) : t("form.regionAutoPending")}
+            </option>
+            {REGION_CODES.map((code) => (
+              <option key={code} value={code}>
+                {t(`regions.${code}`)}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
-      {touched && !departValid && <p className={errorCls}>Departure must be within the next 5 days.</p>}
-      {touched && !loadValid && <p className={errorCls}>Enter a load between 0 and 200,000 lb.</p>}
+      <p id={`${ids}-tz`} className="-mt-1.5 text-[11.5px] text-muted">
+        {t("form.departureHint", { tz: tzName() })}
+      </p>
+      {touched && !departValid && <p className={errorCls}>{t("form.departureError")}</p>}
 
-      <div className="-mt-1 flex gap-1.5" role="group" aria-label="Load presets">
-        {LOAD_PRESETS.map((p) => (
-          <button
-            key={p.lb}
-            type="button"
-            onClick={() => setLoad(String(p.lb))}
-            className={`rounded-full border px-2.5 py-0.5 text-[12.5px] transition ${
-              loadNum === p.lb ? "border-ink bg-ink text-on-ink" : "border-line-2 text-ink-2 hover:border-ink-2"
-            }`}
-          >
-            {p.note} · {p.lb / 1000}k
-          </button>
-        ))}
-      </div>
+      <fieldset className="flex flex-col gap-2 rounded-[10px] border border-line bg-card/60 p-2.5">
+        <legend className={`${labelCls} px-1`}>{t("form.vehicle")}</legend>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("presets.label")}>
+          {PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              aria-pressed={activePreset?.id === p.id}
+              onClick={() => {
+                setWeight(String(p.weight));
+                setHeight(String(p.height));
+                setAxles(String(p.axles));
+              }}
+              className={`rounded-full border px-2.5 py-0.5 text-[12.5px] transition ${
+                activePreset?.id === p.id ? "border-ink bg-ink text-on-ink" : "border-line-2 text-ink-2 hover:border-ink-2"
+              }`}
+            >
+              {t(`presets.${p.id}`)} · {tonnes(p.weight)}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-[1.2fr_1fr_0.8fr] gap-2">
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={`${ids}-weight`} className="text-[11.5px] font-medium text-ink-2">
+              {t("form.weight")}
+            </label>
+            {numberInput(`${ids}-weight`, weight, setWeight, "t", !weightValid)}
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={`${ids}-height`} className="text-[11.5px] font-medium text-ink-2">
+              {t("form.height")}
+            </label>
+            {numberInput(`${ids}-height`, height, setHeight, "m", !heightValid)}
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={`${ids}-axles`} className="text-[11.5px] font-medium text-ink-2">
+              {t("form.axles")}
+            </label>
+            {numberInput(`${ids}-axles`, axles, setAxles, "", !axlesValid, "numeric")}
+          </div>
+        </div>
+        {touched && !weightValid && <p className={errorCls}>{t("form.weightError")}</p>}
+        {touched && !heightValid && <p className={errorCls}>{t("form.heightError")}</p>}
+        {touched && !axlesValid && <p className={errorCls}>{t("form.axlesError")}</p>}
+        <Toggle checked={hazmat} onChange={setHazmat} title={t("form.hazmatHint")}>
+          {t("form.hazmat")}
+        </Toggle>
+      </fieldset>
 
       <div className="flex items-end justify-between gap-2.5">
         <div className="flex flex-col gap-1.5">
-          <span className={labelCls} id="interval-label">
-            Weather check every
+          <span className={labelCls} id={`${ids}-interval`}>
+            {t("form.interval")}
           </span>
-          <div className="inline-flex gap-0.5 rounded-lg bg-sand p-[3px]" role="radiogroup" aria-labelledby="interval-label">
-            {INTERVALS.map((v) => (
+          <div className="inline-flex gap-0.5 rounded-lg bg-sand p-[3px]" role="radiogroup" aria-labelledby={`${ids}-interval`}>
+            {INTERVALS.map((k) => (
               <button
-                key={v}
+                key={k}
                 type="button"
                 role="radio"
-                aria-checked={intervalMi === v}
-                onClick={() => setIntervalMi(v)}
+                aria-checked={intervalKm === k}
+                onClick={() => setIntervalKm(k)}
                 className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  intervalMi === v ? "bg-card text-ink shadow-sm" : "text-ink-2 hover:text-ink"
+                  intervalKm === k ? "bg-card text-ink shadow-sm" : "text-ink-2 hover:text-ink"
                 }`}
               >
-                {v} mi
+                {t("units.km", { n: num(k) })}
               </button>
             ))}
           </div>
         </div>
         <div className="pb-2">
-          <Toggle checked={hos} onChange={setHos} title="30-min break after 8 h driving, 10-h rest after 11 h (FMCSA)">
-            Rest stops
+          <Toggle
+            checked={restStops}
+            onChange={setRestStops}
+            title={
+              policy
+                ? t("form.restHint", {
+                    brk: duration(policy.break_h),
+                    after: duration(policy.break_after_h),
+                    rest: duration(policy.rest_h),
+                    shift: duration(policy.shift_driving_h),
+                  })
+                : undefined
+            }
+          >
+            {t("form.restStops")}
           </Toggle>
         </div>
       </div>
@@ -185,18 +309,18 @@ export function TripForm({ initial, busy, onSubmit }: Props) {
       >
         {busy ? (
           <>
-            <Spinner light /> Checking routes &amp; weather…
+            <Spinner light /> {t("form.submitting")}
           </>
         ) : (
-          "Find the safest route"
+          t("form.submit")
         )}
       </button>
 
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[12.5px] text-muted">
-        <span>Try</span>
+        <span>{t("form.try")}</span>
         {EXAMPLES.map((ex) => (
           <button
-            key={ex.label}
+            key={`${ex.origin.name}-${ex.destination.name}`}
             type="button"
             className="font-medium text-sign underline decoration-sign/30 underline-offset-[3px] hover:decoration-current"
             onClick={() => {
@@ -204,7 +328,7 @@ export function TripForm({ initial, busy, onSubmit }: Props) {
               setDestination(ex.destination);
             }}
           >
-            {ex.label}
+            {ex.origin.name} <span className="inline-block rtl:-scale-x-100">→</span> {ex.destination.name}
           </button>
         ))}
       </div>

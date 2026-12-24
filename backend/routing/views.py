@@ -7,15 +7,23 @@ from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
-from . import heatmap, planner
+from . import heatmap, planner, regions
 from .providers import ProviderError, geocode, registry
-from .serializers import HeatmapSerializer, PlanSerializer
+from .serializers import HeatmapSerializer, LocationQuerySerializer, PlanSerializer
 
 log = logging.getLogger(__name__)
 
 
 class PlanThrottle(AnonRateThrottle):
-    rate = "20/min"  # each plan fans out to the free routing/weather APIs
+    scope = "plan"  # each plan fans out to the routing and weather APIs
+
+
+class GeocodeThrottle(AnonRateThrottle):
+    scope = "geocode"  # proxies a shared public geocoder; typing fires several per second
+
+
+def _region(code: str | None, origin: tuple[float, float]) -> regions.RiskProfile:
+    return regions.get(code) if code else regions.detect(origin)
 
 
 def _provider_error(exc: ProviderError) -> Response:
@@ -65,6 +73,18 @@ def health(request):
 
 
 @api_view(["GET"])
+def regions_view(request):
+    """Region profiles for the client, and the one detected at ?lat=&lon= when given."""
+    body = {"default": regions.DEFAULT.code, "profiles": [p.as_dict() for p in regions.PROFILES.values()]}
+    if "lat" in request.query_params or "lon" in request.query_params:
+        q = LocationQuerySerializer(data=request.query_params)
+        q.is_valid(raise_exception=True)
+        body["detected"] = regions.detect((q.validated_data["lon"], q.validated_data["lat"])).code
+    return Response(body)
+
+
+@api_view(["GET"])
+@throttle_classes([GeocodeThrottle])
 def geocode_view(request):
     q = request.query_params.get("q", "").strip()
     if len(q) < 2:
@@ -81,13 +101,15 @@ def plan_view(request):
     s = PlanSerializer(data=request.data)
     s.is_valid(raise_exception=True)
     d = s.validated_data
+    origin = (d["origin"]["lon"], d["origin"]["lat"])
     req = planner.TripRequest(
-        origin=(d["origin"]["lon"], d["origin"]["lat"]),
+        origin=origin,
         destination=(d["destination"]["lon"], d["destination"]["lat"]),
         departure=d["departure"],
-        load_lb=d["load_lb"],
-        interval_mi=float(d["interval_mi"]),
-        hos=d["hos"],
+        vehicle=d["vehicle"],
+        interval_km=float(d["interval_km"]),
+        profile=_region(d.get("region"), origin),
+        rest_stops=d["rest_stops"],
     )
     try:
         return Response(planner.plan(req))
@@ -101,8 +123,9 @@ def heatmap_view(request):
     s = HeatmapSerializer(data=request.data)
     s.is_valid(raise_exception=True)
     d = s.validated_data
-    corridors = [[(p[0], p[1]) for p in line] for line in d["corridors"]]
+    corridors = d["corridors"]
+    profile = _region(d.get("region"), corridors[0][0])
     try:
-        return Response(heatmap.build(corridors, d["departure"], d["load_lb"]))
+        return Response(heatmap.build(corridors, d["departure"], d["gross_weight_t"], profile))
     except ProviderError as exc:
         return _provider_error(exc)

@@ -1,23 +1,32 @@
-"""Plan a trip: routes -> timed checkpoints -> weather -> risk -> recommendation."""
+"""Plan a trip: routes -> timed checkpoints -> weather -> risk -> recommendation.
+
+Everything is metric. A route's geometry and checkpoint positions don't
+depend on the departure time, so they are computed once (`_Route`) and
+re-timed cheaply for every departure the planner considers.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
 from . import eta
-from .geo import METERS_PER_MILE, Coord, interpolate, simplify
+from .eta import RestPolicy
+from .geo import METERS_PER_KM, Coord, interpolate, simplify
 from .providers import routes as route_service
 from .providers import weather
-from .providers.base import RawRoute
-from .recommend import recommend
-from .risk import Risk, assess
+from .providers.base import Hourly, RawRoute, VehicleProfile
+from .recommend import rank_key, recommend
+from .regions import RiskProfile
+from .risk import FACTORS, Assessment, Risk, assess
 
-TRACK_STEP_MI = 5.0
+TRACK_STEP_KM = 8.0
 DISPLAY_TOLERANCE_DEG = 0.0006  # ~60 m; invisible at highway zooms
 CORRIDOR_TOLERANCE_DEG = 0.05
 ROUTE_NAMES = "ABCDE"
 LEVELS = list(Risk)
+DEPARTURE_OFFSETS_H = (0, 3, 6, 12, 24)
+BEST_DEPARTURE_SCAN_H = 48
 
 
 @dataclass(frozen=True)
@@ -25,71 +34,116 @@ class TripRequest:
     origin: Coord
     destination: Coord
     departure: datetime  # timezone-aware
-    load_lb: float
-    interval_mi: float
-    hos: bool = True
+    vehicle: VehicleProfile  # gross_weight_t is required by the API
+    interval_km: float
+    profile: RiskProfile
+    rest_stops: bool = True
+
+    @property
+    def gross_t(self) -> float:
+        return self.vehicle.gross_weight_t or 0.0
+
+    @property
+    def policy(self) -> RestPolicy | None:
+        return self.profile.rest if self.rest_stops else None
 
 
 def _iso(dt: datetime) -> str:
     return dt.isoformat().replace("+00:00", "Z")
 
 
-class _Timeline:
-    """Distance <-> driving time <-> clock time along one route."""
+def _checkpoint_kms(total: float, interval: float) -> list[float]:
+    kms = []
+    k = 0.0
+    while k < total - 1e-6:
+        kms.append(k)
+        k += interval
+    kms.append(total)
+    return kms
 
-    def __init__(self, raw: RawRoute, departure: datetime, hos: bool):
+
+def _owned_ranges(kms: list[float]) -> list[tuple[float, float]]:
+    """Each checkpoint speaks for the road halfway to its neighbours."""
+    out = []
+    for i, k in enumerate(kms):
+        a = 0.0 if i == 0 else (kms[i - 1] + k) / 2
+        b = kms[-1] if i == len(kms) - 1 else (k + kms[i + 1]) / 2
+        out.append((a, b))
+    return out
+
+
+@dataclass(frozen=True)
+class _Point:
+    km: float
+    lon: float
+    lat: float
+    drive_s: float
+    owns: tuple[float, float]
+    cell: weather.Cell
+
+
+class _Route:
+    """Distance <-> driving time along one route, plus its fixed checkpoints."""
+
+    def __init__(self, raw: RawRoute, req: TripRequest):
         self.raw = raw
-        self.departure = departure
-        self.hos = hos
-        self.cum_mi = [0.0]
+        self.policy = req.policy
+        max_kmh = req.profile.truck_max_kmh
+        self.cum_km = [0.0]
         self.cum_drive_s = [0.0]
         for d, t in zip(raw.seg_distance_m, raw.seg_duration_s):
-            self.cum_mi.append(self.cum_mi[-1] + d / METERS_PER_MILE)
-            self.cum_drive_s.append(self.cum_drive_s[-1] + eta.capped_duration_s(d, t))
-        self.total_mi = self.cum_mi[-1]
+            self.cum_km.append(self.cum_km[-1] + d / METERS_PER_KM)
+            self.cum_drive_s.append(self.cum_drive_s[-1] + eta.capped_duration_s(d, t, max_kmh))
+        self.total_km = self.cum_km[-1]
         self.total_drive_s = self.cum_drive_s[-1]
         self.lons = [c[0] for c in raw.coords]
         self.lats = [c[1] for c in raw.coords]
+        kms = _checkpoint_kms(self.total_km, req.interval_km)
+        self.points = []
+        for km, owns in zip(kms, _owned_ranges(kms)):
+            lon, lat = self.point(km)
+            self.points.append(_Point(km, lon, lat, self.drive_s_at(km), owns, weather.cell_of(lat, lon)))
 
-    def drive_s_at(self, mile: float) -> float:
-        return interpolate(self.cum_mi, self.cum_drive_s, mile)
+    def drive_s_at(self, km: float) -> float:
+        return interpolate(self.cum_km, self.cum_drive_s, km)
 
-    def mile_at_drive(self, drive_s: float) -> float:
-        return interpolate(self.cum_drive_s, self.cum_mi, drive_s)
+    def km_at_drive(self, drive_s: float) -> float:
+        return interpolate(self.cum_drive_s, self.cum_km, drive_s)
 
-    def clock_at(self, mile: float) -> datetime:
-        return self.departure + timedelta(seconds=eta.elapsed_s(self.drive_s_at(mile), self.hos))
+    def point(self, km: float) -> Coord:
+        return (interpolate(self.cum_km, self.lons, km), interpolate(self.cum_km, self.lats, km))
 
-    def point(self, mile: float) -> Coord:
-        return (interpolate(self.cum_mi, self.lons, mile), interpolate(self.cum_mi, self.lats, mile))
+    def clock(self, departure: datetime, drive_s: float) -> datetime:
+        return departure + timedelta(seconds=eta.elapsed_s(drive_s, self.policy))
 
     def slice(self, a: float, b: float) -> list[Coord]:
         coords = [self.point(a)]
-        coords.extend(c for c, m in zip(self.raw.coords, self.cum_mi) if a < m < b)
+        coords.extend(c for c, k in zip(self.raw.coords, self.cum_km) if a < k < b)
         coords.append(self.point(b))
         return coords
 
-    def stops(self) -> list[dict]:
-        if not self.hos:
+    def stops(self, departure: datetime) -> list[dict]:
+        p = self.policy
+        if p is None:
             return []
         out = []
         shift = 0
         while True:
             for kind, at_s, dur_s in (
-                ("break", shift * eta.SHIFT_DRIVING_S + eta.BREAK_AFTER_DRIVING_S, eta.BREAK_S),
-                ("rest", (shift + 1) * eta.SHIFT_DRIVING_S, eta.RESET_S),
+                ("break", shift * p.shift_s + p.break_after_s, p.break_s),
+                ("rest", (shift + 1) * p.shift_s, p.rest_s),
             ):
                 if at_s >= self.total_drive_s:
                     return out
-                mile = self.mile_at_drive(at_s)
-                arrive = self.departure + timedelta(seconds=eta.elapsed_s(at_s, True))
-                lon, lat = self.point(mile)
+                km = self.km_at_drive(at_s)
+                arrive = self.clock(departure, at_s)
+                lon, lat = self.point(km)
                 out.append(
                     {
                         "kind": kind,
-                        "mile": round(mile, 1),
-                        "lon": lon,
-                        "lat": lat,
+                        "km": round(km, 1),
+                        "lon": round(lon, 5),
+                        "lat": round(lat, 5),
                         "arrive": _iso(arrive),
                         "depart": _iso(arrive + timedelta(seconds=dur_s)),
                         "hours": dur_s / 3600,
@@ -97,113 +151,127 @@ class _Timeline:
                 )
             shift += 1
 
-    def track(self, stops: list[dict]) -> list[list[float]]:
+    def track(self, departure: datetime, stops: list[dict]) -> list[list[float]]:
         """[hours_from_departure, lon, lat] samples, used to place the truck on the slider."""
-        miles = []
-        m = 0.0
-        while m < self.total_mi:
-            miles.append(m)
-            m += TRACK_STEP_MI
-        miles.append(self.total_mi)
+        kms = []
+        k = 0.0
+        while k < self.total_km:
+            kms.append(k)
+            k += TRACK_STEP_KM
+        kms.append(self.total_km)
         rows = []
-        for mi in miles:
-            lon, lat = self.point(mi)
-            rows.append([(self.clock_at(mi) - self.departure).total_seconds() / 3600, lon, lat])
+        for km in kms:
+            lon, lat = self.point(km)
+            rows.append([(self.clock(departure, self.drive_s_at(km)) - departure).total_seconds() / 3600, lon, lat])
         for s in stops:
             for t in (s["arrive"], s["depart"]):
-                hours = (datetime.fromisoformat(t.replace("Z", "+00:00")) - self.departure).total_seconds() / 3600
+                hours = (datetime.fromisoformat(t.replace("Z", "+00:00")) - departure).total_seconds() / 3600
                 rows.append([hours, s["lon"], s["lat"]])
         rows.sort(key=lambda r: r[0])
         return [[round(h, 3), round(lon, 5), round(lat, 5)] for h, lon, lat in rows]
 
 
-def _checkpoint_miles(total: float, interval: float) -> list[float]:
-    miles = []
-    m = 0.0
-    while m < total - 1e-6:
-        miles.append(m)
-        m += interval
-    miles.append(total)
-    return miles
+class _Conditions:
+    """Forecast readings and their risk for one request, memoised by (cell, hour).
 
+    Routes share cells and the departure scan revisits the same hours many
+    times, so each (cell, hour) is read and assessed once.
+    """
 
-def _owned_ranges(miles: list[float]) -> list[tuple[float, float]]:
-    """Each checkpoint speaks for the road halfway to its neighbours."""
-    out = []
-    for i, m in enumerate(miles):
-        a = 0.0 if i == 0 else (miles[i - 1] + m) / 2
-        b = miles[-1] if i == len(miles) - 1 else (m + miles[i + 1]) / 2
-        out.append((a, b))
-    return out
+    def __init__(self, forecasts: dict[weather.Cell, Hourly], req: TripRequest):
+        self.forecasts = forecasts
+        self.req = req
+        self._memo: dict[tuple[weather.Cell, int], tuple[dict, Assessment]] = {}
 
+    def tz(self, cell: weather.Cell) -> str:
+        hourly = self.forecasts.get(cell)
+        return hourly.tz if hourly is not None else self.req.profile.timezone
 
-def _build_route(index: int, raw: RawRoute, req: TripRequest, forecasts: dict, light: bool = False) -> dict:
-    """Score one route. `light` skips map geometry (used for departure what-ifs)."""
-    tl = _Timeline(raw, req.departure, req.hos)
-    miles = _checkpoint_miles(tl.total_mi, req.interval_mi)
-    ranges = _owned_ranges(miles)
-
-    checkpoints = []
-    by_level = {lvl.key: 0.0 for lvl in LEVELS}
-    unknown_mi = 0.0
-    weighted = 0.0
-    for i, (mile, (a, b)) in enumerate(zip(miles, ranges)):
-        lon, lat = tl.point(mile)
-        when = tl.clock_at(mile)
-        hourly = forecasts.get(weather.cell_of(lat, lon))
-        wx = hourly.at(when) if hourly else None
-        risk = None
-        if wx is not None:
-            asmt = assess(wx["wind_mph"], wx["rain_in_hr"], wx["snow_in_hr"], req.load_lb)
-            risk = {
-                "level": int(asmt.level),
-                "key": asmt.level.key,
-                "label": asmt.level.label,
-                "wind": int(asmt.wind),
-                "rain": int(asmt.rain),
-                "snow": int(asmt.snow),
-                "drivers": list(asmt.drivers),
-                "load_adjusted": asmt.load_adjusted,
-            }
+    def at(self, cell: weather.Cell, when: datetime) -> tuple[dict, Assessment] | None:
+        hourly = self.forecasts.get(cell)
+        i = hourly.index_at(when) if hourly is not None else None
+        if i is None:
+            return None
+        hit = self._memo.get((cell, i))
+        if hit is None:
+            wx = hourly.reading(i)
             wx["summary"] = weather.WEATHER_CODES.get(wx["code"], "—")
-            by_level[asmt.level.key] += b - a
-            weighted += int(asmt.level) * (b - a)
-        else:
-            unknown_mi += b - a
-        checkpoints.append(
-            {
-                "index": i,
-                "mile": round(mile, 1),
-                "lon": round(lon, 5),
-                "lat": round(lat, 5),
-                "eta": _iso(when),
-                "hours_from_departure": round((when - req.departure).total_seconds() / 3600, 2),
-                "weather": wx,
-                "risk": risk,
-                "owns": [round(a, 2), round(b, 2)],
-            }
-        )
+            hit = (wx, assess(wx, self.req.gross_t, self.req.profile))
+            self._memo[(cell, i)] = hit
+        return hit
 
+
+def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) -> tuple[list[dict], dict]:
+    """Route summary for one departure, plus per-checkpoint detail when `detail` is set."""
+    by_level = {lvl.key: 0.0 for lvl in LEVELS}
+    hazard_km = {name: 0.0 for name in FACTORS}
+    unknown_km = 0.0
+    weighted = 0.0
+    max_level: int | None = None
+    checkpoints = []
+    for i, pt in enumerate(route.points):
+        when = route.clock(departure, pt.drive_s)
+        found = cond.at(pt.cell, when)
+        length = pt.owns[1] - pt.owns[0]
+        if found is not None:
+            wx, asmt = found
+            level = int(asmt.level)
+            by_level[asmt.level.key] += length
+            weighted += level * length
+            max_level = level if max_level is None else max(max_level, level)
+            for name, lvl in asmt.factors.items():
+                if lvl >= Risk.HIGH:
+                    hazard_km[name] += length
+        else:
+            wx, asmt = None, None
+            unknown_km += length
+        if detail:
+            checkpoints.append(
+                {
+                    "index": i,
+                    "km": round(pt.km, 1),
+                    "lon": round(pt.lon, 5),
+                    "lat": round(pt.lat, 5),
+                    "eta": _iso(when),
+                    "tz": cond.tz(pt.cell),
+                    "hours_from_departure": round((when - departure).total_seconds() / 3600, 2),
+                    "weather": wx,
+                    "risk": asmt.as_dict() if asmt is not None else None,
+                    "owns": [round(pt.owns[0], 2), round(pt.owns[1], 2)],
+                }
+            )
+    known_km = route.total_km - unknown_km
     summary = {
-        "miles_by_level": {k: round(v, 1) for k, v in by_level.items()},
-        "avg_risk": round(weighted / (tl.total_mi - unknown_mi), 3) if tl.total_mi - unknown_mi > 0 else None,
-        "max_level": max((cp["risk"]["level"] for cp in checkpoints if cp["risk"]), default=None),
-        "unknown_mi": round(unknown_mi, 1),
-        "checkpoint_count": len(checkpoints),
+        "km_by_level": {k: round(v, 1) for k, v in by_level.items()},
+        "hazard_km": {k: round(v, 1) for k, v in hazard_km.items() if v > 0},
+        "avg_risk": round(weighted / known_km, 3) if known_km > 1e-9 else None,
+        "max_level": max_level,
+        "unknown_km": round(unknown_km, 1),
+        "checkpoint_count": len(route.points),
     }
-    arrival = tl.clock_at(tl.total_mi)
-    duration_hours = round((arrival - req.departure).total_seconds() / 3600, 2)
-    if light:
-        return {
-            "id": f"route-{index}",
-            "name": f"Route {ROUTE_NAMES[index]}",
-            "duration_hours": duration_hours,
-            "arrival": _iso(arrival),
-            "summary": summary,
-        }
+    return checkpoints, summary
+
+
+def _light(index: int, route: _Route, cond: _Conditions, departure: datetime) -> dict:
+    """Just what ranking needs: used for departure what-ifs."""
+    _, summary = _score(route, cond, departure, detail=False)
+    arrival = route.clock(departure, route.total_drive_s)
+    return {
+        "id": f"route-{index}",
+        "name": f"Route {ROUTE_NAMES[index]}",
+        "duration_hours": round((arrival - departure).total_seconds() / 3600, 2),
+        "arrival": _iso(arrival),
+        "summary": summary,
+    }
+
+
+def _full(index: int, route: _Route, cond: _Conditions) -> dict:
+    departure = cond.req.departure
+    checkpoints, summary = _score(route, cond, departure, detail=True)
+    arrival = route.clock(departure, route.total_drive_s)
 
     # Colour the line by checkpoint risk, merging neighbours of equal level.
-    segments = []
+    segments: list[dict] = []
     for cp in checkpoints:
         level = cp["risk"]["level"] if cp["risk"] else -1
         a, b = cp["owns"]
@@ -214,94 +282,112 @@ def _build_route(index: int, raw: RawRoute, req: TripRequest, forecasts: dict, l
     seg_features = [
         {
             "type": "Feature",
-            "properties": {"level": s["level"], "from_mi": round(s["from"], 1), "to_mi": round(s["to"], 1)},
+            "properties": {"level": s["level"], "from_km": round(s["from"], 1), "to_km": round(s["to"], 1)},
             "geometry": {
                 "type": "LineString",
-                "coordinates": simplify(tl.slice(s["from"], s["to"]), DISPLAY_TOLERANCE_DEG),
+                "coordinates": simplify(route.slice(s["from"], s["to"]), DISPLAY_TOLERANCE_DEG),
             },
         }
         for s in segments
         if s["to"] > s["from"]
     ]
 
-    stops = tl.stops()
+    stops = route.stops(departure)
+    for stop in stops:
+        nearest = min(checkpoints, key=lambda cp: abs(cp["km"] - stop["km"]))
+        stop["tz"] = nearest["tz"]
+    raw = route.raw
     return {
         "id": f"route-{index}",
         "name": f"Route {ROUTE_NAMES[index]}",
         "roads": raw.roads[:3],
         "synthetic": raw.synthetic,
         "provider": raw.provider,
-        "distance_mi": round(tl.total_mi, 1),
-        "driving_hours": round(tl.total_drive_s / 3600, 2),
-        "duration_hours": duration_hours,
-        "departure": _iso(req.departure),
+        "truck_aware": raw.truck_aware,
+        "distance_km": round(route.total_km, 1),
+        "driving_hours": round(route.total_drive_s / 3600, 2),
+        "duration_hours": round((arrival - departure).total_seconds() / 3600, 2),
+        "departure": _iso(departure),
         "arrival": _iso(arrival),
+        "origin_tz": checkpoints[0]["tz"],
+        "destination_tz": checkpoints[-1]["tz"],
         "geometry": [[round(x, 5), round(y, 5)] for x, y in simplify(raw.coords, DISPLAY_TOLERANCE_DEG)],
         "corridor": [[round(x, 3), round(y, 3)] for x, y in simplify(raw.coords, CORRIDOR_TOLERANCE_DEG)],
         "segments": {"type": "FeatureCollection", "features": seg_features},
         "checkpoints": checkpoints,
         "stops": stops,
-        "track": tl.track(stops),
+        "track": route.track(departure, stops),
         "summary": summary,
     }
 
 
-DEPARTURE_OFFSETS_H = (0, 3, 6, 12, 24)
+def _option(routes: list[_Route], cond: _Conditions, offset: int) -> dict:
+    """The best route if the truck leaves `offset` hours after the requested time."""
+    departure = cond.req.departure + timedelta(hours=offset)
+    scored = [_light(i, r, cond, departure) for i, r in enumerate(routes)]
+    rec = recommend(scored)
+    best = next(r for r in scored if r["id"] == (rec["route_id"] or rec["ranking"][0]))
+    return {
+        "offset_hours": offset,
+        "departure": _iso(departure),
+        "route_id": best["id"],
+        "route_name": best["name"],
+        "safe": rec["status"] == "ok",
+        "arrival": best["arrival"],
+        "duration_hours": best["duration_hours"],
+        "max_level": best["summary"]["max_level"],
+        "km_by_level": best["summary"]["km_by_level"],
+        "avg_risk": best["summary"]["avg_risk"],
+        "complete": best["summary"]["unknown_km"] == 0,
+        "_rank": rank_key({"summary": best["summary"], "duration_hours": best["duration_hours"]})[:4],
+    }
 
 
-def departure_options(raws: list, req: TripRequest, forecasts: dict) -> list[dict]:
-    """Re-score the same routes for later departures ("when should I leave?").
+def _public(option: dict) -> dict:
+    return {k: v for k, v in option.items() if not k.startswith("_")}
+
+
+def departures(routes: list[_Route], cond: _Conditions) -> tuple[list[dict], dict | None]:
+    """Fixed what-if departures, and the safest departure in the next 48 hours.
 
     Checkpoints sit at the same places whatever the departure time, so the
-    forecasts already fetched cover every option: no extra API calls.
+    forecasts already fetched cover every option: no extra API calls. The
+    best departure is the safest fully-forecast hour; ties go to the earliest.
     """
-    options = []
-    for offset in DEPARTURE_OFFSETS_H:
-        shifted = replace(req, departure=req.departure + timedelta(hours=offset))
-        routes = [_build_route(i, raw, shifted, forecasts, light=True) for i, raw in enumerate(raws)]
-        rec = recommend(routes)
-        best = next(r for r in routes if r["id"] == (rec["route_id"] or rec["ranking"][0]))
-        options.append(
-            {
-                "offset_hours": offset,
-                "departure": _iso(shifted.departure),
-                "route_id": best["id"],
-                "route_name": best["name"],
-                "safe": rec["status"] == "ok",
-                "arrival": best["arrival"],
-                "duration_hours": best["duration_hours"],
-                "max_level": best["summary"]["max_level"],
-                "miles_by_level": best["summary"]["miles_by_level"],
-                "complete": best["summary"]["unknown_mi"] == 0,
-            }
-        )
-    return options
+    hours = sorted({*range(BEST_DEPARTURE_SCAN_H + 1), *DEPARTURE_OFFSETS_H})
+    scan = {h: _option(routes, cond, h) for h in hours}
+    options = [_public(scan[h]) for h in DEPARTURE_OFFSETS_H]
+
+    complete = [o for o in scan.values() if o["complete"]]
+    if not complete:
+        return options, None
+    best = min(complete, key=lambda o: (o["_rank"], o["offset_hours"]))
+    now = scan[0]
+    return options, {**_public(best), "improves_on_now": best["offset_hours"] > 0 and best["_rank"] < now["_rank"]}
 
 
 def plan(req: TripRequest) -> dict:
-    raws = route_service.fetch_routes(req.origin, req.destination)
+    raws = route_service.fetch_routes(req.origin, req.destination, req.vehicle)
+    routes = [_Route(raw, req) for raw in raws]
 
     # One forecast lookup for every checkpoint on every route.
-    cells = []
-    for raw in raws:
-        tl = _Timeline(raw, req.departure, req.hos)
-        for mile in _checkpoint_miles(tl.total_mi, req.interval_mi):
-            lon, lat = tl.point(mile)
-            cells.append(weather.cell_of(lat, lon))
-    forecasts = weather.get_hourly(cells)
+    cond = _Conditions(weather.get_hourly([pt.cell for r in routes for pt in r.points]), req)
 
-    routes = [_build_route(i, raw, req, forecasts) for i, raw in enumerate(raws)]
-
+    full = [_full(i, r, cond) for i, r in enumerate(routes)]
+    options, best_departure = departures(routes, cond)
     return {
         "request": {
             "origin": list(req.origin),
             "destination": list(req.destination),
             "departure": _iso(req.departure),
-            "load_lb": req.load_lb,
-            "interval_mi": req.interval_mi,
-            "hos": req.hos,
+            "vehicle": {k: v for k, v in asdict(req.vehicle).items() if v is not None},
+            "interval_km": req.interval_km,
+            "rest_stops": req.rest_stops,
+            "region": req.profile.code,
         },
-        "routes": routes,
-        "recommendation": recommend(routes),
-        "departure_options": departure_options(raws, req, forecasts),
+        "region": req.profile.as_dict(),
+        "routes": full,
+        "recommendation": recommend(full),
+        "departure_options": options,
+        "best_departure": best_departure,
     }

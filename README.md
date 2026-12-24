@@ -1,48 +1,60 @@
 # Lanecast: Weather-Aware Truck Routing
 
-Lanecast is a React and Django app for truck drivers. It compares three routes between two places and recommends the safest one. Each route is judged on the weather the truck will actually drive through, the truck's load weight, and the travel time.
+Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It compares up to three routes between two places and recommends the safest one. Each route is judged on the weather the truck will actually drive through (wind, rain, fog, heat, dust, flooding), the truck's weight, and the travel time.
 
 - **Live app:** _add the hosted URL here_
 - **Walkthrough (Loom):** _add the link here_
 
 ## What it does
 
-1. You enter an origin, a destination, a departure time and the load weight. You also pick how often to check the weather: every 10, 25 or 50 miles.
-2. The backend gets three route options from a routing service.
-3. Along each route it places a checkpoint at every interval. It works out when the truck will reach each checkpoint, including rest stops. It then reads the forecast **for that hour** at that checkpoint.
-4. Each checkpoint is scored with the risk rules from the brief, including the load rules. The scores are added up as miles at each risk level.
-5. The routes are ranked by: fewest Severe miles, then fewest High miles, then lowest average risk, then shortest time. The app says why the top route won and why each other route lost.
-6. The map shows:
-   - all three routes, with the selected one coloured by risk;
-   - every checkpoint, with ETA and weather on hover;
-   - rest stops;
-   - a summary tag on each route;
-   - a weather heatmap over the trip corridor. A 0–48 h slider controls the heatmap and moves a truck marker along the route.
+1. You enter an origin, a destination, a departure time and the truck (gross weight, height, axles, hazardous cargo). You also pick how often to check the weather: every 10, 25 or 50 km.
+2. The backend picks a **risk profile** (Pakistan, UAE, Saudi Arabia or International) from the origin, or uses the one you chose.
+3. It gets up to three route options. With Valhalla running these are truck routes for that vehicle; otherwise car routes, clearly marked.
+4. Along each route it places a checkpoint at every interval and works out when the truck reaches it, including the profile's rest breaks. It reads the forecast **for that hour** at that checkpoint, in the checkpoint's own time zone.
+5. Each checkpoint is scored with the profile's thresholds. The scores are added up as kilometres at each risk level.
+6. The routes are ranked: no No Travel kilometres, then fewest Severe km, then fewest High km, then lowest average risk, then shortest time. The app says why the top route won and why each other route lost.
+7. The same routes are re-scored for departures over the next 48 h, and the app suggests the safest time to leave.
+8. The map shows the routes, every checkpoint (weather on hover), rest stops, a tag per route and a weather heatmap over the corridor. A 0–48 h slider drives the heatmap and moves a truck marker along the route.
 
-## Risk rules (`backend/routing/risk.py`)
+## Risk profiles (`backend/routing/regions.py`, `backend/routing/risk.py`)
 
-| Condition | Low | Moderate | High | Severe | No Travel |
+Every value is metric. A checkpoint takes the **worst** of its factors, and the UI names the factor that set the level.
+
+| Factor | Unit | Moderate | High | Severe | No Travel |
 |---|---|---|---|---|---|
-| Wind | < 25 mph | 25–34 | 35–44 | 45–54 | ≥ 55 |
-| Rain | < 0.10 in/hr | 0.10–0.25 | 0.25–0.50 | 0.50–1.00 | > 1.00 |
-| Snow | < 0.5 in/hr | 0.5–1.0 | 1.0–2.0 | 2.0–3.0 | > 3.0 |
+| Wind (sustained) | km/h | 40 | 56 | 72 | ≥ 89 |
+| Gusts | km/h | 60 | 75 | 90 | ≥ 110 |
+| Visibility (fog, dust) | m, lower is worse | < 1,000 | < 500 | < 200 | < 50 |
+| Snow | cm/h | 1 | 2.5 | 5 | > 7.5 |
+| Rain (incl. showers) | mm/h | PK 4 · GCC 2 · Intl 2.5 | PK 8 · GCC 5 · Intl 6.4 | PK 16 · GCC 10 · Intl 12.7 | PK 35 · GCC 20 · Intl 25.4 |
+| Heat | °C | PK 42 · GCC 46 · Intl 40 | PK 45 · GCC 49 · Intl 44 | PK 48 · GCC 52 · Intl 48 | — |
+| Dust (surface, CAMS) | µg/m³ | PK 250 · GCC 200 | PK 600 · GCC 500 | PK 1,200 · GCC 1,000 | PK 2,500 · GCC 2,000 |
+| Flooding (rain over the last 6 h) | mm | PK 30 · GCC 15 · Intl 25 | PK 60 · GCC 30 · Intl 50 | PK 90 · GCC 50 · Intl 75 | PK 130 · GCC 80 · Intl 100 |
 
-Load rules are applied on top of the wind level:
-- ≥ 55 mph is No Travel for any load.
-- 45–54 mph with a load over 30,000 lb is No Travel.
-- 35–44 mph with a load over 40,000 lb is Severe.
+A value at an edge goes to the more severe band; wind and gust No Travel edges are inclusive.
 
-### How I filled the gaps in the brief
+Each profile also sets the trip clock:
 
-| Question the brief leaves open | Choice | Why |
+| Profile | Speed cap | Rest breaks |
 |---|---|---|
-| Bands share an edge (rain 0.25 is in both Moderate and High) | The edge value goes to the **more severe** band. The top bands keep the brief's strict `>`, so rain at exactly 1.00 is Severe. | When in doubt, err toward safety. |
-| How to turn wind, rain and snow into one level | Take the **worst** of the three. The UI names which one set the level. | One bad condition is enough to make a road dangerous. |
-| How a checkpoint becomes miles | A checkpoint covers the road **halfway to each neighbour**. | Every mile is counted exactly once, whatever the interval. |
-| "No Travel" isn't in the recommendation order | Any No Travel mile **rules a route out**. If every route has some, nothing is recommended and the app suggests a later departure. | Recommending a No Travel route would contradict the rule. |
-| Wind: sustained or gust? | Sustained 10 m wind is used for scoring. Gusts are shown in the checkpoint popup. | The bands match sustained-wind advisories. |
-| Arrival time at a checkpoint | The routing service's time, capped at **65 mph**, plus **FMCSA rest stops**: a 30 min break after 8 h of driving and a 10 h reset after 11 h. Rest stops can be turned off. | Without rest stops, a 1,500-mile trip "arrives" a night early and gets the wrong hour's weather. |
-| Forecast hour | Nearest forecast hour to the ETA. | Open-Meteo's hourly values are hourly totals and readings. |
+| Pakistan, UAE, Saudi Arabia | 80 km/h | 45 min after 4.5 h driving, 11 h rest after 9 h (EU 561/2006 pattern) |
+| International | 105 km/h | 30 min after 8 h, 10 h after 11 h (US FMCSA) |
+
+**Light vehicles.** At 12 t gross or less, wind-driven High becomes Severe and Severe becomes No Travel: empty and light trucks tip over in crosswinds.
+
+These thresholds are a first calibration from published advisories (see [ADR-0002](docs/adr/0002-region-risk-profiles.md)). They live in one file and will be tuned with pilot fleets.
+
+### Choices where the data leaves room
+
+| Question | Choice | Why |
+|---|---|---|
+| How to combine factors into one level | Take the **worst** factor. | One bad condition is enough to make a road dangerous. |
+| Fog with no visibility reading | A WMO fog code (45, 48) counts as at least Moderate. | Models often miss the exact visibility in fog. |
+| Flooding | Rain summed over the 6 h before the truck arrives. | Water on the road lags the rain that caused it. |
+| How a checkpoint becomes kilometres | A checkpoint covers the road **halfway to each neighbour**. | Every kilometre is counted exactly once, whatever the interval. |
+| No Travel in the ranking | Any No Travel kilometre **rules a route out**. If every route has some, nothing is recommended and the app points to the departure options. | Recommending a No Travel route would contradict the rule. |
+| Missing readings (e.g. dust during an outage) | Count as Low, and the route reports unforecast kilometres. | A gap in one feed should not block planning; it is shown, not hidden. |
+| Forecast hour | Nearest forecast hour to the ETA. | Open-Meteo's values are hourly. |
 
 ## Architecture
 
@@ -51,24 +63,29 @@ frontend/  React 19 + TypeScript + Vite + Tailwind CSS v4 + MapLibre GL; i18next
 backend/   Django 5.2 LTS + Django REST Framework
   config/settings/   base, dev, test, prod (prod refuses unsafe configuration)
   routing/
-    risk.py         the rules above, plus a smooth 0–4 value for the heatmap
-    eta.py          65 mph cap and hours-of-service clock
-    geo.py          haversine, interpolation, line simplification, route overlap
-    planner.py      routes -> timed checkpoints -> weather -> risk -> per-route summary
-    recommend.py    ranking and the "why not" sentence for each other route
+    regions.py      risk profiles (PK, AE, SA, International) and region detection from the origin
+    risk.py         scoring: bands, the worst factor, load rules, a smooth 0–4 value for the heatmap
+    eta.py          speed cap and rest-break clock (EU 561 and FMCSA patterns)
+    geo.py          haversine, interpolation, line simplification, route overlap (km)
+    planner.py      routes -> timed checkpoints -> weather -> risk -> summaries -> departure options
+    recommend.py    ranking and the reason each other route lost (structured, translated in the UI)
     heatmap.py      corridor grid, hourly intensity for 0–48 h
     providers/      interfaces (base.py) and implementations, chosen by settings:
-                    valhalla.py + osrm.py (routing), open_meteo.py (weather), photon.py (places)
+                    valhalla.py + osrm.py (routing), open_meteo.py (weather + dust), photon.py (places);
+                    http.py gives every outbound call one deadline, a size cap and no redirects
     tasks.py        Celery tasks
 ```
 
 **API**
 - `GET /api/health` returns status, version, database, cache and active providers (503 when a dependency is down).
 - `GET /api/geocode?q=` returns place suggestions.
-- `POST /api/plan` takes `{origin, destination, departure, load_lb, interval_mi, hos}` and returns the routes, checkpoints, stops, summaries and recommendation. Each route names the `provider` that produced it.
-- `POST /api/heatmap` takes `{corridors, departure, load_lb}` and returns a grid with 49 hourly values per cell.
+- `GET /api/regions` returns every risk profile; with `?lat=&lon=` it also returns the detected one.
+- `POST /api/plan` takes `{origin, destination, departure, vehicle: {gross_weight_t, height_m, axle_count, hazmat, ...}, interval_km, rest_stops, region?}`. It returns the routes (with `truck_aware` and `provider`), checkpoints with local time zones, stops, summaries, the recommendation, departure options and the best departure.
+- `POST /api/heatmap` takes `{corridors, departure, gross_weight_t, region?}` and returns a grid with 49 hourly values per cell.
 
 The heatmap is a separate request, so the routes show up as soon as they are ready.
+
+Requests are throttled per client: 300/min overall, 20/min for plans, 90/min for place search (`THROTTLE_*`). Behind a proxy, set `TRUSTED_PROXY_COUNT` so the client address is read correctly; it is 0 by default, so a forged `X-Forwarded-For` header is ignored.
 
 ### Third-party services
 
@@ -78,18 +95,10 @@ from a free tier to a self-hosted or commercial one is a settings change. See
 
 | Need | Default | Notes |
 |---|---|---|
-| Routing | **Valhalla**, self-hosted (`VALHALLA_URL`), then the public **OSRM** server | Valhalla's `truck` costing respects weight, height, axle and hazmat limits ([docs/valhalla.md](docs/valhalla.md)). OSRM is a car profile, used when Valhalla is off or fails. Providers often return only 1–2 alternatives; to offer three, the app routes through a point pushed left or right of the straight line and keeps it only if it is a real alternative: under 80% shared road and under 1.6× the fastest time. |
-| Weather | Open-Meteo | Hourly wind, gusts, rain and snowfall in mph and in/hr. Points snap to a 0.1° cell (~7 mi). Up to 100 locations per request, each cell cached for 30 min. **The public endpoint is for non-commercial use only**: set `OPEN_METEO_URL` and `OPEN_METEO_API_KEY` before a paid launch. |
+| Routing | **Valhalla**, self-hosted (`VALHALLA_URL`), then the public **OSRM** server | Valhalla's `truck` costing respects weight, height, axle and hazmat limits ([docs/valhalla.md](docs/valhalla.md)). OSRM is a car profile, used when Valhalla is off or fails. Providers often return only 1–2 alternatives; to offer three, the app routes through a point pushed left or right of the straight line and keeps it only if it is a real alternative: under 80% shared road and under 1.6× the fastest time. These extra lookups stop after 12 s. |
+| Weather | Open-Meteo forecast + air quality | Hourly wind, gusts, rain, showers, snowfall, temperature, visibility and weather code, plus CAMS surface dust (best effort: an outage leaves dust empty, never fails the plan). Points snap to a 0.1° cell (~11 km). Up to 100 locations per request, each cell cached for 30 min. **The public endpoint is for non-commercial use only**: set `OPEN_METEO_URL` and `OPEN_METEO_API_KEY` before a paid launch. |
 | Places | Photon (OpenStreetMap) | Search-as-you-type through the backend. Self-host for production (`PHOTON_URL`). |
-| Map tiles | OpenFreeMap | Vector tiles, no key. |
-
-### Why the map stays smooth
-
-- MapLibre draws everything on the GPU, including the heatmap.
-- The slider never makes a network call. The heatmap holds all 49 hours per cell. Moving the slider only changes one paint expression, which blends the two forecast hours on either side. That gives a smooth glide instead of hourly jumps.
-- Play mode uses `requestAnimationFrame`.
-- The side panel is memoised, so moving the slider doesn't re-render the route cards or checkpoint list.
-- Route lines are simplified on the server (Douglas–Peucker). Responses are gzipped by Django.
+| Map tiles | OpenFreeMap | Vector tiles, no key. Arabic and Urdu labels are shaped by the bundled MapLibre RTL text plugin, loaded only when needed. |
 
 ## Run locally
 
@@ -152,8 +161,9 @@ GitHub Actions runs the same checks on every pull request, plus tests on Postgre
 The UI supports English, Urdu (`ur`) and Arabic (`ar`); Urdu and Arabic switch the page to
 right-to-left. Pick a language in the header or open the app with `?lang=ur`. Translations live in
 `frontend/src/i18n/locales/` as TypeScript, so a missing key fails the build. The app shell is
-translated; the trip form, route cards and checkpoint list follow in Phase 1. Use logical Tailwind
-classes (`ms-`, `pe-`, `start-`) for new UI so it mirrors correctly.
+translated end to end, including map popups and the reasons a route lost; numbers stay in Latin
+digits, which is what drivers in all three markets read on road signs. Use logical Tailwind classes
+(`ms-`, `pe-`, `start-`) for new UI so it mirrors correctly.
 
 ## Deploy
 
@@ -172,14 +182,15 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
 ## Known limits
 
 - **Truck routing needs Valhalla running.** Without `VALHALLA_URL` the app falls back to OSRM's car
-  profile, which ignores bridge heights, hazmat and weight limits. Each route reports its `provider`.
+  profile, which ignores bridge heights, hazmat and weight limits. Each route reports `truck_aware`
+  and the UI marks car routes.
 - **Free-tier limits.** OSRM's demo server, Photon's public server and Open-Meteo's free tier have
-  rate limits, and Open-Meteo's free tier is non-commercial. Very long trips at 10-mile spacing send
-  several hundred weather lookups.
-- **US rules and units.** Risk bands, load rules (lb), the 65 mph cap and FMCSA rest breaks follow
-  the original US brief. Region profiles for Pakistan and the GCC (km, tonnes, fog, heat, dust) are Phase 1.
+  rate limits and can be slow (OSRM can take 20–30 s for a 1,000 km route), and Open-Meteo's free
+  tier is non-commercial. Long trips at 10 km spacing send several hundred weather lookups.
+- **First calibration.** The risk thresholds come from published advisories, not yet from pilot
+  data. Region detection uses coarse country outlines; towns right on a border may get the
+  neighbouring profile (choose it in the form).
 - **Departure window.** Departure can be at most 5 days ahead, so the forecast covers the whole trip and the 48 h slider.
-- **Time zone.** Times are shown in the browser's time zone, not the local time zone at each checkpoint.
 
 ## Project docs
 

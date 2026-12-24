@@ -8,7 +8,6 @@ from django.core.cache import cache
 from django.core.checks import run_checks
 from django.test import SimpleTestCase, override_settings
 
-from routing.geo import METERS_PER_MILE
 from routing.providers import ProviderError, routes, valhalla
 from routing.providers.base import RawRoute, RoutingProvider, VehicleProfile
 from routing.providers.registry import routing_providers
@@ -113,17 +112,20 @@ class ValhallaParsing(SimpleTestCase):
     @override_settings(VALHALLA_URL="http://valhalla:8002")
     def test_no_path_error_is_a_422(self):
         resp = FakeResponse(400, {"error_code": 442, "error": "No path could be found for input"})
-        with mock.patch("routing.providers.valhalla.requests.post", return_value=resp):
+        with mock.patch("routing.providers.valhalla.http.post", return_value=resp):
             with self.assertRaises(ProviderError) as ctx:
                 valhalla.ValhallaRouter().route([(67.0, 24.8), (74.3, 31.5)], 3)
         self.assertEqual(ctx.exception.status, 422)
 
     @override_settings(VALHALLA_URL="http://valhalla:8002")
     def test_server_error_is_a_502(self):
-        with mock.patch("routing.providers.valhalla.requests.post", return_value=FakeResponse(500, None)):
+        with mock.patch("routing.providers.valhalla.http.post", return_value=FakeResponse(500, None)):
             with self.assertRaises(ProviderError) as ctx:
                 valhalla.ValhallaRouter().route([(67.0, 24.8), (74.3, 31.5)], 3)
         self.assertEqual(ctx.exception.status, 502)
+
+
+METERS_PER_MILE = 1609.344
 
 
 def line(lon0: float, lat: float, miles: int, mph: float) -> RawRoute:
@@ -145,8 +147,10 @@ class StubRouter(RoutingProvider):
         self.error = error
         self.via_result = via_result
         self.calls = 0
+        self.timeouts = []
 
-    def route(self, points, alternatives, vehicle=None):
+    def route(self, points, alternatives, vehicle=None, timeout=None):
+        self.timeouts.append(timeout)
         self.calls += 1
         if self.error:
             raise self.error
@@ -188,6 +192,17 @@ class RoutingChain(SimpleTestCase):
         self.assertEqual(len(found), 2)
         self.assertTrue(found[1].synthetic)
         self.assertFalse(found[0].synthetic)
+
+    def test_via_points_stop_at_the_time_budget(self):
+        main = line(67, 25, 100, 50)
+        router = StubRouter("osrm", result=[main])  # every via point fails
+        clock = iter([0.0, 0.0, 5.0, 11.0, 50.0, 60.0])
+        with mock.patch.object(routes.time, "monotonic", side_effect=lambda: next(clock)):
+            found = routes.fetch_routes((67, 25), (70, 25), providers=[router])
+        self.assertEqual(len(found), 1)
+        # Deadline at 12 s: tries at t=0, 5 and 11 s would leave < 2 s, so only two via calls run,
+        # each capped to the time left.
+        self.assertEqual(router.timeouts[1:], [12.0, 7.0])
 
     def test_absurd_detours_are_rejected(self):
         main = line(67, 25, 100, 50)

@@ -92,6 +92,16 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": env_str("THROTTLE_ANON", "300/min"),
+        "plan": env_str("THROTTLE_PLAN", "20/min"),
+        "geocode": env_str("THROTTLE_GEOCODE", "90/min"),
+    },
+    # Client IP for throttling. 0 = use the socket address and ignore
+    # X-Forwarded-For (which a client could forge). Behind N trusted proxies
+    # (a load balancer, Render, Cloudflare), set it to N.
+    "NUM_PROXIES": env_int("TRUSTED_PROXY_COUNT", 0),
 }
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
@@ -133,6 +143,9 @@ OSRM_BASE_URL = env_str("OSRM_BASE_URL", "https://router.project-osrm.org")
 # the commercial endpoint (with OPEN_METEO_API_KEY) or a self-hosted instance before a paid launch.
 OPEN_METEO_URL = env_str("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
 OPEN_METEO_API_KEY = env_str("OPEN_METEO_API_KEY")
+# Dust forecast (CAMS) for the dust-storm factor. Empty disables it; the
+# engine then scores dust as unknown (Low) instead of failing.
+OPEN_METEO_AIR_URL = env_str("OPEN_METEO_AIR_URL", "https://air-quality-api.open-meteo.com/v1/air-quality")
 PHOTON_URL = env_str("PHOTON_URL", "https://photon.komoot.io/api/")
 HTTP_USER_AGENT = env_str("HTTP_USER_AGENT", "lanecast/0.1 (weather-aware truck routing)")
 

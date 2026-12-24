@@ -1,4 +1,4 @@
-import type { Heatmap, LngLat, Place, Plan, PlanRequest } from "../types";
+import type { Heatmap, LngLat, Place, Plan, PlanRequest, RegionCode, RegionProfile } from "../types";
 
 const BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 
@@ -36,6 +36,14 @@ export const api = {
     call<{ results: Place[] }>(`geocode?q=${encodeURIComponent(q)}`, { signal }).then((r) => r.results),
   plan: (req: PlanRequest, signal?: AbortSignal) =>
     call<Plan>("plan", { method: "POST", body: JSON.stringify(req), signal }),
-  heatmap: (corridors: LngLat[][], departure: string, load_lb: number, signal?: AbortSignal) =>
-    call<Heatmap>("heatmap", { method: "POST", body: JSON.stringify({ corridors, departure, load_lb }), signal }),
+  heatmap: (corridors: LngLat[][], departure: string, gross_weight_t: number, region: RegionCode, signal?: AbortSignal) =>
+    call<Heatmap>("heatmap", {
+      method: "POST",
+      body: JSON.stringify({ corridors, departure, gross_weight_t, region }),
+      signal,
+    }),
+  regions: (signal?: AbortSignal) =>
+    call<{ default: RegionCode; profiles: RegionProfile[] }>("regions", { signal }),
+  detectRegion: (lat: number, lon: number, signal?: AbortSignal) =>
+    call<{ detected: RegionCode }>(`regions?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, { signal }).then((r) => r.detected),
 };

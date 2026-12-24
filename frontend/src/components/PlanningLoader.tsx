@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 // The plan is one request, so steps advance on a timer that roughly matches
 // where the backend spends its time. The last step waits for the real answer.
 const STEPS = [
-  { label: "Finding three routes", at: 0 },
-  { label: "Timing every checkpoint", at: 1400 },
-  { label: "Reading hourly forecasts", at: 2800 },
-  { label: "Scoring risk & ranking routes", at: 4400 },
-];
+  { key: "routes", at: 0 },
+  { key: "timing", at: 1400 },
+  { key: "forecasts", at: 2800 },
+  { key: "scoring", at: 4400 },
+] as const;
 
 interface Props {
   from?: string;
@@ -71,6 +72,7 @@ function Cloud({ delay, y, rain }: { delay: string; y: number; rain?: boolean })
 }
 
 export function PlanningLoader({ from, to }: Props) {
+  const { t } = useTranslation();
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -100,10 +102,10 @@ export function PlanningLoader({ from, to }: Props) {
         </svg>
 
         <div className="px-5 pb-5 pt-4">
-          <p className="font-display text-[17px] font-semibold leading-tight">Planning your trip</p>
+          <p className="font-display text-[17px] font-semibold leading-tight">{t("loader.title")}</p>
           {from && to && (
             <p className="mt-0.5 truncate text-[12.5px] text-muted">
-              {from} → {to}
+              {from} <span className="inline-block rtl:-scale-x-100">→</span> {to}
             </p>
           )}
 
@@ -111,7 +113,7 @@ export function PlanningLoader({ from, to }: Props) {
             {STEPS.map((s, i) => {
               const state = i < active ? "done" : i === active ? "active" : "todo";
               return (
-                <li key={s.label} className={`flex items-center gap-2.5 text-[13px] transition-colors ${state === "todo" ? "text-muted/70" : "text-ink"}`}>
+                <li key={s.key} className={`flex items-center gap-2.5 text-[13px] transition-colors ${state === "todo" ? "text-muted/70" : "text-ink"}`}>
                   <span
                     className={`grid size-[18px] shrink-0 place-items-center rounded-full border-2 transition-colors ${
                       state === "done" ? "border-sign bg-sign text-white" : state === "active" ? "border-amber" : "border-line-2"
@@ -124,7 +126,7 @@ export function PlanningLoader({ from, to }: Props) {
                     )}
                     {state === "active" && <span className="size-1.5 animate-pulse rounded-full bg-amber" />}
                   </span>
-                  <span className={state === "active" ? "font-medium" : ""}>{s.label}</span>
+                  <span className={state === "active" ? "font-medium" : ""}>{t(`loader.${s.key}`)}</span>
                 </li>
               );
             })}

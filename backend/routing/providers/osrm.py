@@ -9,17 +9,18 @@ from __future__ import annotations
 import requests
 from django.conf import settings
 
-from ..geo import Coord, haversine_mi
-from . import ProviderError
+from ..geo import Coord, haversine_km
+from . import ProviderError, http
 from .base import RawRoute, RoutingProvider, VehicleProfile
 
-TIMEOUT_S = 20
+# The public demo server can take 20+ s for a long route with full geometry.
+TIMEOUT_S = 30
 
 
-def _get(path: str, params: dict) -> dict:
+def _get(path: str, params: dict, timeout: float = TIMEOUT_S) -> dict:
     url = f"{settings.OSRM_BASE_URL.rstrip('/')}/{path}"
     try:
-        resp = requests.get(url, params=params, timeout=TIMEOUT_S, headers={"User-Agent": settings.HTTP_USER_AGENT})
+        resp = http.get(url, params=params, deadline_s=timeout)
     except requests.RequestException as exc:
         raise ProviderError("The routing service did not respond. Please try again.") from exc
     if resp.status_code == 429:
@@ -73,7 +74,7 @@ def _parse(route: dict) -> RawRoute:
 
 
 def _respread(coords: list[Coord], distance_m: float, duration_s: float) -> tuple[list[float], list[float]]:
-    lengths = [haversine_mi(a, b) for a, b in zip(coords, coords[1:])]
+    lengths = [haversine_km(a, b) for a, b in zip(coords, coords[1:])]
     total = sum(lengths) or 1.0
     return ([distance_m * x / total for x in lengths], [duration_s * x / total for x in lengths])
 
@@ -89,10 +90,10 @@ def _route_params(alternatives: int | bool) -> dict:
     }
 
 
-def _fetch(points: list[Coord], alternatives: int | bool) -> list[dict]:
+def _fetch(points: list[Coord], alternatives: int | bool, timeout: float = TIMEOUT_S) -> list[dict]:
     path = "route/v1/driving/" + ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in points)
     params = _route_params(alternatives)
-    data = _get(path, params)
+    data = _get(path, params, timeout)
     for r in data["routes"]:
         for leg in r["legs"]:
             # Steps are large; keep only miles driven per highway number.
@@ -112,7 +113,13 @@ class OsrmRouter(RoutingProvider):
     def is_configured(self) -> bool:
         return bool(settings.OSRM_BASE_URL)
 
-    def route(self, points: list[Coord], alternatives: int, vehicle: VehicleProfile | None = None) -> list[RawRoute]:
+    def route(
+        self,
+        points: list[Coord],
+        alternatives: int,
+        vehicle: VehicleProfile | None = None,
+        timeout: float | None = None,
+    ) -> list[RawRoute]:
         # OSRM only offers alternatives between two points; `vehicle` is ignored (car profile).
         alt: int | bool = alternatives if len(points) == 2 and alternatives > 1 else False
-        return [_parse(r) for r in _fetch(points, alt)]
+        return [_parse(r) for r in _fetch(points, alt, min(timeout or TIMEOUT_S, TIMEOUT_S))]

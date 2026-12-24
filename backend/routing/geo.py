@@ -6,19 +6,20 @@ import math
 from bisect import bisect_right
 from collections.abc import Sequence
 
-EARTH_RADIUS_MI = 3958.7613
-METERS_PER_MILE = 1609.344
+EARTH_RADIUS_KM = 6371.0088
+METERS_PER_KM = 1000.0
+KM_PER_DEG_LAT = 111.2
 
 Coord = tuple[float, float]  # (lon, lat)
 
 
-def haversine_mi(a: Coord, b: Coord) -> float:
+def haversine_km(a: Coord, b: Coord) -> float:
     lon1, lat1 = map(math.radians, a)
     lon2, lat2 = map(math.radians, b)
     dlat = lat2 - lat1
     dlon = lon2 - lon1
     h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
-    return 2 * EARTH_RADIUS_MI * math.asin(min(1.0, math.sqrt(h)))
+    return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(h)))
 
 
 def interpolate(cum: Sequence[float], values: Sequence[float], x: float) -> float:
@@ -33,10 +34,8 @@ def interpolate(cum: Sequence[float], values: Sequence[float], x: float) -> floa
     return values[i] + t * (values[i + 1] - values[i])
 
 
-def point_at(coords: Sequence[Coord], cum_mi: Sequence[float], mile: float) -> Coord:
-    lon = interpolate(cum_mi, [c[0] for c in coords], mile)
-    lat = interpolate(cum_mi, [c[1] for c in coords], mile)
-    return (lon, lat)
+def haversine_m(a: Coord, b: Coord) -> float:
+    return haversine_km(a, b) * METERS_PER_KM
 
 
 def simplify(coords: Sequence[Coord], tolerance_deg: float) -> list[Coord]:
@@ -78,16 +77,16 @@ def bbox(coords: Sequence[Coord]) -> tuple[float, float, float, float]:
     return (min(lons), min(lats), max(lons), max(lats))
 
 
-def cumulative_miles(coords: Sequence[Coord]) -> list[float]:
+def cumulative_km(coords: Sequence[Coord]) -> list[float]:
     cum = [0.0]
     for a, b in zip(coords, coords[1:]):
-        cum.append(cum[-1] + haversine_mi(a, b))
+        cum.append(cum[-1] + haversine_km(a, b))
     return cum
 
 
 def resample(coords: Sequence[Coord], count: int) -> list[Coord]:
     """`count` points spaced evenly by distance along the line."""
-    cum = cumulative_miles(coords)
+    cum = cumulative_km(coords)
     total = cum[-1]
     if count < 2 or total == 0:
         return [coords[0]]
@@ -100,11 +99,11 @@ def resample(coords: Sequence[Coord], count: int) -> list[Coord]:
     return out
 
 
-def overlap_ratio(a: Sequence[Coord], b: Sequence[Coord], within_mi: float = 2.0) -> float:
-    """Share of route `a` that runs within `within_mi` of route `b`.
+def overlap_ratio(a: Sequence[Coord], b: Sequence[Coord], within_km: float = 3.2) -> float:
+    """Share of route `a` that runs within `within_km` of route `b`.
 
     Both lines are resampled by distance first: simplified geometry keeps very
-    few vertices on straight interstates, so comparing raw vertices would miss
+    few vertices on straight motorways, so comparing raw vertices would miss
     shared road. Route `b` is bucketed into a coarse grid so each sample of
     `a` only checks nearby points. Used to drop alternates that are really
     the same road.
@@ -113,10 +112,10 @@ def overlap_ratio(a: Sequence[Coord], b: Sequence[Coord], within_mi: float = 2.0
         return 0.0
     a = simplify(a, 0.002)
     b = simplify(b, 0.002)
-    b_len = cumulative_miles(b)[-1]
+    b_len = cumulative_km(b)[-1]
     sample = resample(a, 80)
-    b_pts = resample(b, max(2, min(4000, int(b_len / (within_mi / 2)) + 2)))
-    cell = within_mi / 69.0  # degrees of latitude; generous for longitude
+    b_pts = resample(b, max(2, min(4000, int(b_len / (within_km / 2)) + 2)))
+    cell = within_km / KM_PER_DEG_LAT  # degrees of latitude; generous for longitude
     buckets: dict[tuple[int, int], list[Coord]] = {}
     for q in b_pts:
         buckets.setdefault((int(q[0] // cell), int(q[1] // cell)), []).append(q)
@@ -128,7 +127,7 @@ def overlap_ratio(a: Sequence[Coord], b: Sequence[Coord], within_mi: float = 2.0
         for di in range(-reach, reach + 1):
             for dj in (-1, 0, 1):
                 for q in buckets.get((ci + di, cj + dj), ()):
-                    if haversine_mi(p, q) <= within_mi:
+                    if haversine_km(p, q) <= within_km:
                         return True
         return False
 

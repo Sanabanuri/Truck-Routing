@@ -13,5 +13,7 @@ services:
         generateValue: true
       - key: DJANGO_ALLOWED_HOSTS
         value: ".onrender.com"
+      - key: TRUSTED_PROXY_COUNT  # Render's load balancer appends the client IP to X-Forwarded-For
+        value: "1"
       - key: SENTRY_DSN
         sync: false

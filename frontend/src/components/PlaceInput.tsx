@@ -72,7 +72,7 @@ export function PlaceInput({ label, marker, value, onChange, placeholder }: Prop
       <div className="relative flex items-center">
         <span
           aria-hidden
-          className={`pointer-events-none absolute left-3 size-2.5 border-[2.5px] border-ink ${
+          className={`pointer-events-none absolute start-3 size-2.5 border-[2.5px] border-ink ${
             marker === "origin" ? "rounded-full bg-card" : "rounded-[2px] bg-ink"
           }`}
         />
@@ -85,7 +85,7 @@ export function PlaceInput({ label, marker, value, onChange, placeholder }: Prop
           role="combobox"
           aria-expanded={!!showList}
           aria-controls={`${id}-list`}
-          className={`${inputCls} pl-8 pr-9`}
+          className={`${inputCls} ps-8 pe-9`}
           onChange={(e) => {
             typed.current = true;
             setText(e.target.value);
@@ -114,7 +114,7 @@ export function PlaceInput({ label, marker, value, onChange, placeholder }: Prop
             }
           }}
         />
-        {loading && <Spinner className="absolute right-3" />}
+        {loading && <Spinner className="absolute end-3" />}
       </div>
       {showList && (
         <ul

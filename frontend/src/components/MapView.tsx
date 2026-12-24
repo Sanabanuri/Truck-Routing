@@ -1,9 +1,22 @@
 import maplibregl, { type ExpressionSpecification, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
+// The classic build (the package's "exports" map hides it): MapLibre's worker
+// loads the plugin with importScripts. `?url` emits it as its own asset.
+import rtlTextPluginUrl from "../../node_modules/@mapbox/mapbox-gl-rtl-text/dist/mapbox-gl-rtl-text.js?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
-import { LEVEL_COLORS, RISK, UNKNOWN_COLOR, duration, when } from "../lib/format";
+import { useTranslation } from "react-i18next";
+import i18n from "../i18n";
+import { LEVEL_COLORS, RISK, UNKNOWN_COLOR, duration, esc, km, num, routeName, when } from "../lib/format";
+import { reading, reason, visibility } from "../lib/risk";
 import { pointAlong, truckAt } from "../lib/track";
 import type { Checkpoint, Heatmap, Plan } from "../types";
+
+// Arabic and Urdu place names need shaping and bidi reordering, which
+// MapLibre leaves to this plugin. It is bundled (no CDN) and fetched lazily,
+// only once a label in a right-to-left script is on screen.
+if (maplibregl.getRTLTextPluginStatus() === "unavailable") {
+  maplibregl.setRTLTextPlugin(rtlTextPluginUrl, true).catch((e: unknown) => console.warn("RTL text plugin failed", e));
+}
 
 const STYLE_URL = {
   light: "https://tiles.openfreemap.org/styles/positron",
@@ -64,24 +77,30 @@ function popupHtml(f: MapGeoJSONFeature, plan: Plan): string {
   const route = plan.routes.find((r) => r.id === f.properties.routeId);
   const cp = route?.checkpoints[f.properties.idx as number];
   if (!route || !cp) return "";
+  const t = i18n.t.bind(i18n);
   const w = cp.weather;
   const color = cp.risk ? RISK[cp.risk.key].color : UNKNOWN_COLOR;
-  const loadNote = cp.risk?.load_adjusted ? `<div class="mt-1 text-xs font-medium text-danger">Raised by load weight</div>` : "";
+  const row = (name: string, value: string) =>
+    `<tr><td class="py-0.5 pe-2 text-muted">${esc(name)}</td><td><bdi>${esc(value)}</bdi></td></tr>`;
+  const rows = w
+    ? [
+        row(t("factors.wind"), `${reading("wind", w.wind_kmh)} · ${t("map.gust", { v: num(w.gust_kmh) })}`),
+        w.temp_c != null ? row(t("map.temp"), reading("heat", w.temp_c)) : "",
+        w.visibility_m != null ? row(t("factors.visibility"), visibility(w.visibility_m)) : "",
+        row(t("factors.rain"), reading("rain", w.rain_mm_hr)),
+        w.snow_cm_hr > 0 ? row(t("factors.snow"), reading("snow", w.snow_cm_hr)) : "",
+        w.dust_ugm3 != null ? row(t("factors.dust"), reading("dust", w.dust_ugm3)) : "",
+        w.flood_mm_6h > 0 ? row(t("factors.flood"), reading("flood", w.flood_mm_6h)) : "",
+      ].join("")
+    : "";
+  const loadNote = cp.risk?.load_adjusted ? `<div class="mt-1 text-xs font-medium text-danger">${esc(t("map.raised"))}</div>` : "";
+  const level = cp.risk ? t(`risk.${cp.risk.key}`) : t("map.noForecast");
   return `
-    <div class="text-ink">
-      <div class="flex items-center gap-2 text-xs text-muted"><span class="rounded px-1.5 py-px font-semibold text-white" style="background:${color}">${cp.risk?.label ?? "No forecast"}</span>
-      <span>${route.name} · mile ${Math.round(cp.mile)}</span></div>
-      <div class="mt-1 font-display text-[17px] font-semibold">${when(cp.eta)} <small class="font-sans text-xs font-normal text-muted">+${duration(cp.hours_from_departure)}</small></div>
-      ${
-        w
-          ? `<div class="text-ink-2">${w.summary}</div>
-        <table class="mt-1 w-full tabular-nums">
-          <tr><td class="w-11 py-0.5 text-muted">Wind</td><td>${Math.round(w.wind_mph)} mph <small class="text-muted">gust ${Math.round(w.gust_mph)}</small></td></tr>
-          <tr><td class="py-0.5 text-muted">Rain</td><td>${w.rain_in_hr.toFixed(2)} in/hr</td></tr>
-          <tr><td class="py-0.5 text-muted">Snow</td><td>${w.snow_in_hr.toFixed(1)} in/hr</td></tr>
-        </table>${loadNote}`
-          : ""
-      }
+    <div class="text-ink" dir="${i18n.dir()}">
+      <div class="flex items-center gap-2 text-xs text-muted"><span class="rounded px-1.5 py-px font-semibold text-white" style="background:${esc(color)}">${esc(level)}</span>
+      <span>${esc(t("map.at", { route: routeName(route.name), km: num(cp.km) }))}</span></div>
+      <div class="mt-1 font-display text-[17px] font-semibold">${esc(when(cp.eta, cp.tz))} <small class="font-sans text-xs font-normal text-muted">+${esc(duration(cp.hours_from_departure))}</small></div>
+      ${w ? `<div class="text-ink-2">${esc(reason(cp))}</div><table class="mt-1 w-full tabular-nums">${rows}</table>${loadNote}` : ""}
     </div>`;
 }
 
@@ -110,6 +129,7 @@ function makeEl(className: string, html = ""): HTMLDivElement {
 
 export function MapView(props: Props) {
   const { plan, selectedId, hoveredRouteId, heatmap, showHeatmap, hour, activeCheckpoint, focus, bottomInset, theme } = props;
+  const lang = useTranslation().i18n.resolvedLanguage; // route tags are text: redraw them in the new language
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   // Bumped every time a basemap style finishes loading. Our sources and layers
@@ -127,8 +147,9 @@ export function MapView(props: Props) {
     const map = new maplibregl.Map({
       container: container.current,
       style: STYLE_URL[cb.current.theme],
-      center: [-98.5, 39.5],
-      zoom: 3.6,
+      // Pakistan and the Gulf, the markets the risk profiles are tuned for.
+      center: [58, 27],
+      zoom: 3.7,
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
@@ -291,6 +312,9 @@ export function MapView(props: Props) {
     const map = mapRef.current;
     if (!map || appliedTheme.current === theme) return;
     appliedTheme.current = theme;
+    // Until "style.load" fires, the layers don't exist: setFeatureState and
+    // friends would throw. Effects all wait on `ready`, so drop it first.
+    setReady(0);
     map.setStyle(STYLE_URL[theme], { diff: false });
   }, [theme]);
 
@@ -334,16 +358,17 @@ export function MapView(props: Props) {
     // Route summary tags placed on each line where routes have split apart.
     routes.forEach((r, i) => {
       const at = pointAlong(r.geometry, [0.5, 0.38, 0.62][i % 3]);
-      const mb = r.summary.miles_by_level;
-      const worst = (["no_travel", "severe", "high"] as const).find((k) => mb[k] >= 0.5);
+      const kb = r.summary.km_by_level;
+      const worst = (["no_travel", "severe", "high"] as const).find((k) => kb[k] >= 0.5);
       const el = makeEl(
         TAG,
-        `<b class="${TAG_LETTER}">${r.name.slice(-1)}</b><span>${duration(r.duration_hours)}</span>${
+        `<b class="${TAG_LETTER}">${esc(r.name.slice(-1))}</b><span>${esc(duration(r.duration_hours))}</span>${
           worst
-            ? `<i class="${TAG_CHIP} text-white" style="background:${RISK[worst].color}">${Math.round(mb[worst])} mi ${RISK[worst].label}</i>`
-            : `<i class="${TAG_CHIP} bg-sign-soft text-sign">Low risk</i>`
+            ? `<i class="${TAG_CHIP} text-white" style="background:${RISK[worst].color}">${esc(`${km(kb[worst])} ${i18n.t(`risk.${worst}`)}`)}</i>`
+            : `<i class="${TAG_CHIP} bg-sign-soft text-sign">${esc(i18n.t("map.lowRisk"))}</i>`
         }`,
       );
+      el.dir = i18n.dir();
       el.dataset.id = r.id;
       el.addEventListener("click", () => cb.current.onSelectRoute(r.id));
       markers.current.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat(at).addTo(map));
@@ -356,7 +381,7 @@ export function MapView(props: Props) {
       duration: 900,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, ready]);
+  }, [plan, ready, lang]);
 
   // Selection: colour the chosen route by risk, grey the rest.
   useEffect(() => {
@@ -368,7 +393,8 @@ export function MapView(props: Props) {
       type: "FeatureCollection",
       features: (route?.stops ?? []).map((s) => ({
         type: "Feature",
-        properties: { label: s.kind === "rest" ? "10 h rest" : "Break" },
+        // Latin-only label: map text in Arabic script needs MapLibre's RTL plugin.
+        properties: { label: s.hours >= 1 ? `${Math.round(s.hours)} h` : `${Math.round(s.hours * 60)} min` },
         geometry: { type: "Point", coordinates: [s.lon, s.lat] },
       })),
     });

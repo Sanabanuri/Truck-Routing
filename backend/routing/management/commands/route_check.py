@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from django.core.management.base import BaseCommand, CommandError
 
-from routing.geo import METERS_PER_MILE
 from routing.providers import ProviderError, routes
 from routing.providers.base import VehicleProfile
 from routing.providers.registry import ROUTING, routing_providers
@@ -58,8 +57,8 @@ class Command(BaseCommand):
         for i, r in enumerate(found, 1):
             km = r.distance_m / 1000
             self.stdout.write(
-                f"Route {i}: {km:,.0f} km ({r.distance_m / METERS_PER_MILE:,.0f} mi), "
-                f"{r.duration_s / 3600:.1f} h, provider={r.provider}"
+                f"Route {i}: {km:,.0f} km, {r.duration_s / 3600:.1f} h, provider={r.provider}"
+                f"{' (truck-aware)' if r.truck_aware else ''}"
                 f"{', via point' if r.synthetic else ''}; roads: {', '.join(r.roads[:3]) or '-'}"
             )
         self.stdout.write(self.style.SUCCESS(f"OK: {len(found)} route(s)"))

@@ -30,6 +30,7 @@ class RawRoute:
     roads: list[str] = field(default_factory=list)
     synthetic: bool = False  # built through a via point, not a provider alternative
     provider: str = ""  # name of the routing provider that produced it
+    truck_aware: bool = False  # the provider honoured the vehicle's limits
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,8 @@ class VehicleProfile:
 
 # --- Weather ------------------------------------------------------------------
 
-CELL_DEG = 0.1  # forecasts are looked up per 0.1° cell (~7 mi / 11 km)
+CELL_DEG = 0.1  # forecasts are looked up per 0.1° cell (~11 km)
+FLOOD_WINDOW_H = 6  # hours of rain summed for the flood factor
 
 Cell = tuple[float, float]  # (lat, lon), rounded to CELL_DEG
 
@@ -63,34 +65,56 @@ def _num(v) -> float:
     return float(v) if v is not None else 0.0
 
 
+def _opt(series: list | None, i: int) -> float | None:
+    """A reading that may be missing; None means unknown, not zero."""
+    if series is None or i >= len(series) or series[i] is None:
+        return None
+    return float(series[i])
+
+
 @dataclass
 class Hourly:
-    """A cell's hourly forecast in the engine's units (mph, inches per hour)."""
+    """A cell's hourly forecast in the engine's units (metric).
+
+    Every list is indexed by hours since `start`. `dust_ugm3` comes from a
+    separate air-quality feed and may be None (feed down) or shorter.
+    """
 
     start: datetime  # UTC, top of the hour, index 0
-    wind_mph: list[float]
-    gust_mph: list[float]
-    rain_in: list[float]
-    snow_in: list[float]
+    wind_kmh: list[float]
+    gust_kmh: list[float]
+    rain_mm: list[float]  # liquid precipitation in the hour (rain + showers)
+    snow_cm: list[float]
+    temp_c: list[float | None]
+    visibility_m: list[float | None]
     code: list[int]  # WMO weather code
+    dust_ugm3: list[float | None] | None = None
+    tz: str = "UTC"  # IANA time zone of the cell
 
     def index_at(self, when: datetime) -> int | None:
         """Nearest forecast hour to `when`, or None if outside the forecast."""
         idx = round((when - self.start).total_seconds() / 3600)
-        if 0 <= idx < len(self.wind_mph):
+        if 0 <= idx < len(self.wind_kmh):
             return idx
         return None
 
     def at(self, when: datetime) -> dict | None:
         i = self.index_at(when)
-        if i is None:
-            return None
+        return None if i is None else self.reading(i)
+
+    def reading(self, i: int) -> dict:
+        """The forecast for hour `i` (0 <= i < len) in the engine's units."""
+        window = self.rain_mm[max(0, i - FLOOD_WINDOW_H + 1) : i + 1]
         return {
             "time": (self.start + timedelta(hours=i)).isoformat().replace("+00:00", "Z"),
-            "wind_mph": _num(self.wind_mph[i]),
-            "gust_mph": _num(self.gust_mph[i]),
-            "rain_in_hr": _num(self.rain_in[i]),
-            "snow_in_hr": _num(self.snow_in[i]),
+            "wind_kmh": _num(self.wind_kmh[i]),
+            "gust_kmh": _num(self.gust_kmh[i]),
+            "rain_mm_hr": _num(self.rain_mm[i]),
+            "snow_cm_hr": _num(self.snow_cm[i]),
+            "temp_c": _opt(self.temp_c, i),
+            "visibility_m": _opt(self.visibility_m, i),
+            "dust_ugm3": _opt(self.dust_ugm3, i),
+            "flood_mm_6h": round(sum(_num(v) for v in window), 1),
             "code": int(self.code[i] or 0),
         }
 
@@ -110,11 +134,18 @@ class RoutingProvider(Provider):
     truck_aware: ClassVar[bool] = False  # honours VehicleProfile limits
 
     @abstractmethod
-    def route(self, points: list[Coord], alternatives: int, vehicle: VehicleProfile | None = None) -> list[RawRoute]:
+    def route(
+        self,
+        points: list[Coord],
+        alternatives: int,
+        vehicle: VehicleProfile | None = None,
+        timeout: float | None = None,
+    ) -> list[RawRoute]:
         """Routes through `points` in order, fastest first.
 
         `alternatives` is the total number of routes wanted; providers return
-        fewer when they have none. Raise ProviderError on failure (status 422
+        fewer when they have none. `timeout` (seconds) caps the request below
+        the provider's own default. Raise ProviderError on failure (status 422
         when no route exists).
         """
 

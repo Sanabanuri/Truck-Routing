@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mapbox/mapbox-gl-rtl-text": "0.3.0",
     "@sentry/react": "^11.28.0",
     "i18next": "^27.2.15",
     "i18next-browser-languagedetector": "^8.3.2",

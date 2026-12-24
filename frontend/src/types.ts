@@ -9,33 +9,38 @@ export interface Place {
 
 export interface Weather {
   time: string;
-  wind_mph: number;
-  gust_mph: number;
-  rain_in_hr: number;
-  snow_in_hr: number;
+  wind_kmh: number;
+  gust_kmh: number;
+  rain_mm_hr: number;
+  snow_cm_hr: number;
+  temp_c: number | null;
+  visibility_m: number | null;
+  dust_ugm3: number | null;
+  flood_mm_6h: number;
   code: number;
   summary: string;
 }
 
 export type RiskKey = "low" | "moderate" | "high" | "severe" | "no_travel";
+export type Factor = "wind" | "rain" | "snow" | "visibility" | "heat" | "dust" | "flood";
+export type RegionCode = "pk" | "ae" | "sa" | "intl";
 
 export interface CheckpointRisk {
   level: number;
   key: RiskKey;
   label: string;
-  wind: number;
-  rain: number;
-  snow: number;
-  drivers: Array<"wind" | "rain" | "snow">;
+  factors: Record<Factor, number>;
+  drivers: Factor[];
   load_adjusted: boolean;
 }
 
 export interface Checkpoint {
   index: number;
-  mile: number;
+  km: number;
   lon: number;
   lat: number;
   eta: string;
+  tz: string;
   hours_from_departure: number;
   weather: Weather | null;
   risk: CheckpointRisk | null;
@@ -43,19 +48,21 @@ export interface Checkpoint {
 
 export interface Stop {
   kind: "break" | "rest";
-  mile: number;
+  km: number;
   lon: number;
   lat: number;
   arrive: string;
   depart: string;
   hours: number;
+  tz: string;
 }
 
 export interface RouteSummary {
-  miles_by_level: Record<RiskKey, number>;
+  km_by_level: Record<RiskKey, number>;
+  hazard_km: Partial<Record<Factor, number>>;
   avg_risk: number | null;
   max_level: number | null;
-  unknown_mi: number;
+  unknown_km: number;
   checkpoint_count: number;
 }
 
@@ -64,35 +71,52 @@ export interface Route {
   name: string;
   roads: string[];
   synthetic: boolean;
-  distance_mi: number;
+  provider: string;
+  truck_aware: boolean;
+  distance_km: number;
   driving_hours: number;
   duration_hours: number;
   departure: string;
   arrival: string;
+  origin_tz: string;
+  destination_tz: string;
   geometry: LngLat[];
   corridor: LngLat[];
-  segments: GeoJSON.FeatureCollection<GeoJSON.LineString, { level: number; from_mi: number; to_mi: number }>;
+  segments: GeoJSON.FeatureCollection<GeoJSON.LineString, { level: number; from_km: number; to_km: number }>;
   checkpoints: Checkpoint[];
   stops: Stop[];
   track: Array<[number, number, number]>;
   summary: RouteSummary;
 }
 
+export type WhyNotReason = "no_travel" | "severe" | "high" | "avg_risk" | "slower" | "equivalent";
+
 export interface Recommendation {
   route_id: string | null;
   status: "ok" | "no_safe_route" | "no_routes";
-  headline: string;
+  headline: { kind: "clear" | "high_only" | "least_severe" | "no_safe_route"; km: number; fastest_of_equal: boolean } | null;
   ranking: string[];
-  why_not: Record<string, string>;
+  why_not: Record<string, { reason: WhyNotReason; value: number; best: number }>;
 }
+
+export interface Vehicle {
+  gross_weight_t: number;
+  height_m?: number;
+  axle_count?: number;
+  hazmat: boolean;
+}
+
+export type IntervalKm = 10 | 25 | 50;
 
 export interface PlanRequest {
   origin: { lat: number; lon: number; label: string };
   destination: { lat: number; lon: number; label: string };
   departure: string;
-  load_lb: number;
-  interval_mi: 10 | 25 | 50;
-  hos: boolean;
+  vehicle: Vehicle;
+  interval_km: IntervalKm;
+  rest_stops: boolean;
+  /** Omitted: the server detects it from the origin. */
+  region?: RegionCode;
 }
 
 export interface DepartureOption {
@@ -104,20 +128,64 @@ export interface DepartureOption {
   arrival: string;
   duration_hours: number;
   max_level: number | null;
-  miles_by_level: Record<RiskKey, number>;
+  km_by_level: Record<RiskKey, number>;
+  avg_risk: number | null;
   complete: boolean;
 }
 
+export interface BestDeparture extends DepartureOption {
+  improves_on_now: boolean;
+}
+
+export interface Bands {
+  moderate: number;
+  high: number;
+  severe: number;
+  no_travel: number | null;
+  top_inclusive: boolean;
+  descending: boolean;
+}
+
+export type BandFactor = Factor | "gust";
+
+export interface RestPolicy {
+  code: "fmcsa" | "eu561";
+  break_after_h: number;
+  break_h: number;
+  shift_driving_h: number;
+  rest_h: number;
+}
+
+export interface RegionProfile {
+  code: RegionCode;
+  name: string;
+  countries: string[];
+  timezone: string;
+  truck_max_kmh: number;
+  rest: RestPolicy;
+  factors: Record<BandFactor, Bands>;
+  load_rules: Array<{ at: RiskKey; raise_to: RiskKey; max_gross_t: number | null; min_gross_t: number | null }>;
+}
+
 export interface Plan {
-  request: { departure: string; load_lb: number; interval_mi: number; hos: boolean };
+  request: {
+    departure: string;
+    vehicle: Vehicle;
+    interval_km: IntervalKm;
+    rest_stops: boolean;
+    region: RegionCode;
+  };
+  region: RegionProfile;
   routes: Route[];
   recommendation: Recommendation;
   departure_options: DepartureOption[];
+  best_departure: BestDeparture | null;
 }
 
 export interface Heatmap {
   start: string;
   hours: number;
   spacing_deg: number;
+  region: RegionCode;
   points: Array<{ lon: number; lat: number; v: number[] }>;
 }

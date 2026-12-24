@@ -1,17 +1,23 @@
-"""Hourly forecasts from Open-Meteo.
+"""Hourly forecasts from Open-Meteo, plus its CAMS dust forecast.
 
-The public endpoint needs no key but is for non-commercial use only. Before a
-paid launch, set OPEN_METEO_URL + OPEN_METEO_API_KEY to the commercial
-endpoint or a self-hosted instance (the open-source server takes the same
-requests).
+The public endpoints need no key but are for non-commercial use only. Before a
+paid launch, set OPEN_METEO_URL / OPEN_METEO_AIR_URL + OPEN_METEO_API_KEY to
+the commercial endpoints or a self-hosted instance (the open-source server
+takes the same requests).
 
-Points are snapped to a 0.1° cell (~7 mi), which is finer than the 10-mile
-checkpoint spacing, so nearby checkpoints and heatmap cells share one lookup.
-Each cell's 8-day hourly forecast is cached for 30 minutes.
+Points are snapped to a 0.1° cell (~11 km), finer than the 10 km checkpoint
+spacing, so nearby checkpoints and heatmap cells share one lookup. Each
+cell's hourly forecast is cached for 30 minutes.
+
+Times are requested as Unix seconds (always UTC) with `timezone=auto`, which
+also tells us each cell's IANA time zone for local ETAs. The window starts a
+day back so the current hour is covered in every time zone, and the flood
+factor has the previous hours' rain.
 """
 
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -19,65 +25,131 @@ import requests
 from django.conf import settings
 from django.core.cache import cache
 
-from . import ProviderError
+from . import ProviderError, http
 from .base import Cell, Hourly, WeatherProvider
 
+log = logging.getLogger(__name__)
+
 BATCH = 100  # locations per request; keeps the URL comfortably short
+PAST_DAYS = 1
 FORECAST_DAYS = 8
+DUST_FORECAST_DAYS = 7  # the air-quality API's limit
 CACHE_TTL_S = 60 * 30
+CACHE_VERSION = "v2"
 TIMEOUT_S = 25
-HOURLY_VARS = "wind_speed_10m,wind_gusts_10m,rain,snowfall,weather_code"
+HOURLY_VARS = "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall,temperature_2m,visibility,weather_code"
 
 
 def _window() -> tuple[str, str]:
     today = datetime.now(UTC).date()
-    return today.isoformat(), (today + timedelta(days=FORECAST_DAYS - 1)).isoformat()
+    start = today - timedelta(days=PAST_DAYS)
+    return start.isoformat(), (today + timedelta(days=FORECAST_DAYS - 1)).isoformat()
 
 
 def _key(cell: Cell, start: str) -> str:
-    return f"wx:open-meteo:{cell[0]:.2f},{cell[1]:.2f}:{start}"
+    return f"wx:{CACHE_VERSION}:open-meteo:{cell[0]:.2f},{cell[1]:.2f}:{start}"
 
 
-def _fetch_batch(cells: list[Cell], start: str, end: str) -> dict[Cell, Hourly]:
-    params = {
+def _get(url: str, params: dict, what: str) -> list[dict]:
+    if settings.OPEN_METEO_API_KEY:
+        params = {**params, "apikey": settings.OPEN_METEO_API_KEY}
+    try:
+        resp = http.get(url, params=params, deadline_s=TIMEOUT_S)
+    except requests.RequestException as exc:
+        raise ProviderError(f"The {what} service did not respond. Please try again.") from exc
+    if resp.status_code == 429:
+        raise ProviderError(f"The {what} service's free tier is busy. Wait a minute and retry.", 503)
+    if resp.status_code != 200:
+        # Open-Meteo explains refusals as {"error": true, "reason": "..."}; keep it for the logs only.
+        try:
+            reason = str(resp.json().get("reason", ""))[:200]
+        except (ValueError, AttributeError):
+            reason = ""
+        log.warning("%s service answered HTTP %s: %s", what, resp.status_code, reason)
+        raise ProviderError(f"The {what} service could not return a forecast.")
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise ProviderError(f"The {what} service sent an unreadable answer.") from exc
+    return [payload] if isinstance(payload, dict) else payload
+
+
+def _coords(cells: list[Cell]) -> dict:
+    return {
         "latitude": ",".join(f"{c[0]:.2f}" for c in cells),
         "longitude": ",".join(f"{c[1]:.2f}" for c in cells),
+    }
+
+
+def _liquid(rain: list, showers: list) -> list[float]:
+    return [(r or 0.0) + (s or 0.0) for r, s in zip(rain, showers)]
+
+
+def _fetch_weather(cells: list[Cell], start: str, end: str) -> dict[Cell, Hourly]:
+    params = {
+        **_coords(cells),
         "hourly": HOURLY_VARS,
-        "wind_speed_unit": "mph",
-        "precipitation_unit": "inch",  # also makes snowfall inches
-        "timezone": "GMT",
+        "wind_speed_unit": "kmh",
+        "precipitation_unit": "mm",  # snowfall then comes in cm
+        "temperature_unit": "celsius",
+        "timezone": "auto",
+        "timeformat": "unixtime",
         "start_date": start,
         "end_date": end,
     }
-    if settings.OPEN_METEO_API_KEY:
-        params["apikey"] = settings.OPEN_METEO_API_KEY
-    try:
-        resp = requests.get(
-            settings.OPEN_METEO_URL,
-            params=params,
-            timeout=TIMEOUT_S,
-            headers={"User-Agent": settings.HTTP_USER_AGENT},
-        )
-    except requests.RequestException as exc:
-        raise ProviderError("The weather service did not respond. Please try again.") from exc
-    if resp.status_code == 429:
-        raise ProviderError("The weather service's free tier is busy. Wait a minute and retry.", 503)
-    if resp.status_code != 200:
-        raise ProviderError("The weather service could not return a forecast.")
-    payload = resp.json()
-    if isinstance(payload, dict):
-        payload = [payload]
+    payload = _get(settings.OPEN_METEO_URL, params, "weather")
+    if len(payload) != len(cells):
+        raise ProviderError("The weather service returned the wrong number of places.")
     out: dict[Cell, Hourly] = {}
-    for cell, item in zip(cells, payload):
-        h = item["hourly"]
-        out[cell] = Hourly(
-            start=datetime.fromisoformat(h["time"][0]).replace(tzinfo=UTC),
-            wind_mph=h["wind_speed_10m"],
-            gust_mph=h["wind_gusts_10m"],
-            rain_in=h["rain"],
-            snow_in=h["snowfall"],
-            code=h["weather_code"],
-        )
+    try:
+        for cell, item in zip(cells, payload):
+            h = item["hourly"]
+            out[cell] = Hourly(
+                start=datetime.fromtimestamp(int(h["time"][0]), UTC),
+                wind_kmh=h["wind_speed_10m"],
+                gust_kmh=h["wind_gusts_10m"],
+                rain_mm=_liquid(h["rain"], h["showers"]),
+                snow_cm=h["snowfall"],
+                temp_c=h["temperature_2m"],
+                visibility_m=h["visibility"],
+                code=h["weather_code"],
+                tz=str(item.get("timezone") or "UTC"),
+            )
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ProviderError("The weather service sent an unexpected answer.") from exc
+    return out
+
+
+def _fetch_dust(cells: list[Cell]) -> dict[Cell, dict[int, float | None]]:
+    """Dust by Unix hour for each cell. Best effort: an outage only loses the dust factor."""
+    if not settings.OPEN_METEO_AIR_URL:
+        return {}
+    params = {
+        **_coords(cells),
+        "hourly": "dust",
+        "timezone": "GMT",
+        "timeformat": "unixtime",
+        "past_days": PAST_DAYS,
+        "forecast_days": DUST_FORECAST_DAYS,
+    }
+    try:
+        payload = _get(settings.OPEN_METEO_AIR_URL, params, "air-quality")
+        if len(payload) != len(cells):
+            raise ProviderError("wrong number of places")
+        return {cell: dict(zip(item["hourly"]["time"], item["hourly"]["dust"])) for cell, item in zip(cells, payload)}
+    except (ProviderError, KeyError, TypeError, ValueError) as exc:
+        log.warning("dust forecast unavailable, scoring dust as unknown: %s", exc)
+        return {}
+
+
+def _fetch_batch(cells: list[Cell], start: str, end: str) -> dict[Cell, Hourly]:
+    out = _fetch_weather(cells, start, end)
+    dust = _fetch_dust(cells)
+    for cell, hourly in out.items():
+        by_hour = dust.get(cell)
+        if by_hour:
+            t0 = int(hourly.start.timestamp())
+            hourly.dust_ugm3 = [by_hour.get(t0 + i * 3600) for i in range(len(hourly.wind_kmh))]
     return out
 
 
