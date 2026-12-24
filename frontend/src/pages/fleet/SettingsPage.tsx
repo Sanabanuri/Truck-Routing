@@ -1,8 +1,10 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Card, Notice, PageHeader, SelectField, TextField } from "../../components/kit";
 import { ApiError } from "../../lib/api";
-import { fleetApi } from "../../lib/fleet";
+import { type AlertSettings, fleetApi } from "../../lib/fleet";
+import { Toggle } from "../../components/ui";
+import { levelKey } from "../../lib/alerts";
 import { REGION_CODES } from "../../lib/regions";
 import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/useSession";
@@ -159,6 +161,69 @@ function DangerZone() {
   );
 }
 
+/** The signed-in member's own alert email settings in this organization. */
+function AlertSettingsForm() {
+  const { t } = useTranslation();
+  const { active } = useSession();
+  const orgId = active!.organization.id;
+  const [value, setValue] = useState<AlertSettings | null>(null);
+  const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fleetApi.alerts.settings(orgId).then(setValue, (e: Error) => setError(e.message));
+  }, [orgId]);
+
+  const save = async (next: AlertSettings) => {
+    const before = value;
+    setValue(next);
+    setState("saving");
+    setError(null);
+    try {
+      setValue(await fleetApi.alerts.saveSettings(orgId, next));
+      setState("saved");
+    } catch (e) {
+      setValue(before);
+      setError((e as Error).message);
+      setState("idle");
+    }
+  };
+
+  return (
+    <Card>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="font-display text-lg font-semibold">{t("settings.alertsTitle")}</h2>
+        {state === "saved" && <span className="text-[13px] text-sign">{t("common.saved")}</span>}
+      </div>
+      <p className="mt-1 max-w-prose text-[13.5px] text-muted">{t("settings.alertsBody")}</p>
+      {error && (
+        <div className="mt-3">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
+      {value && (
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:items-end">
+          <Toggle checked={value.email} onChange={(email) => save({ ...value, email })}>
+            {t("settings.alertsEmail")}
+          </Toggle>
+          <SelectField
+            label={t("settings.alertsLevel")}
+            value={value.email_level}
+            disabled={!value.email || state === "saving"}
+            onChange={(e) => save({ ...value, email_level: Number(e.target.value) })}
+          >
+            {[1, 2, 3, 4].map((lvl) => (
+              <option key={lvl} value={lvl}>
+                {t("settings.alertsFrom", { level: t(`risk.${levelKey(lvl)}`) })}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function SettingsPage() {
   const { t } = useTranslation();
   const { active } = useSession();
@@ -168,6 +233,7 @@ export function SettingsPage() {
       {active && (
         <div className="flex flex-col gap-5">
           <OrgForm key={active.organization.id} />
+          <AlertSettingsForm key={`a-${active.organization.id}`} />
           <DangerZone key={`d-${active.organization.id}`} />
         </div>
       )}

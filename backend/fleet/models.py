@@ -69,9 +69,19 @@ phone_validator = RegexValidator(r"^\+[1-9]\d{7,14}$", "Use international format
 class Driver(TenantModel):
     """A person who drives for the fleet. Holds personal data: keep it to what dispatch needs."""
 
+    class Language(models.TextChoices):
+        URDU = "ur", "Urdu"
+        ENGLISH = "en", "English"
+        ARABIC = "ar", "Arabic"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120, validators=[plain_text])
     phone = models.CharField(max_length=16, blank=True, validators=[phone_validator])
+    # Messages to the driver (WhatsApp) go out in this language.
+    language = models.CharField(max_length=2, choices=Language.choices, default=Language.URDU)
+    # WhatsApp's business policy requires the person's opt-in before any message.
+    # Recorded by the dispatcher who collected it, with the time it was given.
+    whatsapp_opt_in_at = models.DateTimeField(null=True, blank=True)
     # Optional link to a member's login, so the driver sees their own trips.
     membership = models.OneToOneField(
         Membership, null=True, blank=True, on_delete=models.SET_NULL, related_name="driver_profile"

@@ -14,9 +14,9 @@ import { Spinner, inputCls } from "./ui";
 type Variant = "primary" | "secondary" | "danger" | "ghost";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-ink text-on-ink hover:opacity-90",
-  secondary: "border border-line-2 bg-card text-ink hover:border-ink-2",
-  danger: "bg-danger text-white hover:opacity-90",
+  primary: "bg-accent text-white hover:bg-accent-hover",
+  secondary: "border border-line-2 bg-card text-ink hover:bg-hover",
+  danger: "bg-danger text-white hover:brightness-110",
   ghost: "text-ink-2 hover:bg-hover hover:text-ink",
 };
 
@@ -40,8 +40,8 @@ export function Button({
       type="button"
       disabled={disabled || busy}
       aria-busy={busy || undefined}
-      className={`inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 ${
-        size === "sm" ? "h-8 px-2.5 text-[13px]" : "h-10 px-4"
+      className={`inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55 ${
+        size === "sm" ? "h-8 px-3.5 text-[13px]" : "h-9 px-4 text-[14px]"
       } ${VARIANTS[variant]} ${className}`}
       {...rest}
     >
@@ -65,7 +65,7 @@ export function Field({ label, error, hint, children, className = "" }: FieldPro
   const describedBy = [hint && `${id}-hint`, error && `${id}-err`].filter(Boolean).join(" ") || undefined;
   return (
     <div className={`flex min-w-0 flex-col gap-1.5 ${className}`}>
-      <label htmlFor={id} className="text-[12.5px] font-semibold text-ink-2">
+      <label htmlFor={id} className="text-[13px] font-medium text-ink-2">
         {label}
       </label>
       {children(id, describedBy)}
@@ -160,17 +160,17 @@ export function Modal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose(); // backdrop
       }}
-      className={`m-auto w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-md"} rounded-2xl bg-panel p-0 text-ink shadow-float backdrop:bg-ink/45 backdrop:backdrop-blur-[2px] open:animate-rise`}
+      className={`m-auto w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-md"} rounded-[20px] bg-panel p-0 text-ink shadow-float backdrop:bg-black/40 backdrop:backdrop-blur-sm open:animate-rise`}
     >
       {open && (
         <div className="flex max-h-[min(88dvh,760px)] flex-col">
-          <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-            <h2 className="font-display text-lg font-semibold">{title}</h2>
+          <header className="flex items-center justify-between gap-3 px-6 pb-2 pt-5">
+            <h2 className="font-display text-[19px] font-semibold">{title}</h2>
             <button
               type="button"
               onClick={onClose}
               aria-label={t("common.close")}
-              className="grid size-8 place-items-center rounded-lg text-ink-2 hover:bg-hover hover:text-ink"
+              className="grid size-8 place-items-center rounded-full bg-sand text-ink-2 transition hover:bg-line-2 hover:text-ink"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -186,8 +186,8 @@ export function Modal({
               </svg>
             </button>
           </header>
-          <div className="overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
+          <div className="overflow-y-auto px-6 py-4">{children}</div>
+          {footer && <footer className="flex justify-end gap-2 px-6 pb-5 pt-2">{footer}</footer>}
         </div>
       )}
     </dialog>
@@ -199,13 +199,14 @@ const TONES = {
   green: "bg-sign-soft text-sign",
   amber: "bg-amber-soft text-ink",
   red: "bg-alert text-alert-ink",
+  blue: "bg-accent-soft text-accent",
   ink: "bg-ink text-on-ink",
 } as const;
 
 export function Badge({ tone = "neutral", children }: { tone?: keyof typeof TONES; children: ReactNode }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${TONES[tone]}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium ${TONES[tone]}`}
     >
       {children}
     </span>
@@ -222,7 +223,7 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "error" | 
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
-      className={`rounded-lg border px-3.5 py-2.5 text-[13.5px] ${cls}`}
+      className={`rounded-xl border px-4 py-3 text-[13.5px] leading-relaxed ${cls}`}
     >
       {children}
     </div>
@@ -231,8 +232,8 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "error" | 
 
 export function EmptyState({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line-2 bg-card/50 px-6 py-12 text-center">
-      <strong className="font-display text-lg font-semibold">{title}</strong>
+    <div className="flex flex-col items-center gap-2 rounded-2xl border border-line bg-card px-6 py-14 text-center">
+      <strong className="font-display text-[17px] font-semibold">{title}</strong>
       {body && <p className="max-w-sm text-[13.5px] text-muted">{body}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
@@ -241,10 +242,10 @@ export function EmptyState({ title, body, action }: { title: string; body?: stri
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="font-display text-[26px] font-bold leading-tight tracking-[0.005em]">{title}</h1>
-        {subtitle && <p className="mt-1 text-[13.5px] text-muted">{subtitle}</p>}
+        <h1 className="font-display text-[28px] font-semibold leading-tight">{title}</h1>
+        {subtitle && <p className="mt-1 text-[14px] text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
@@ -252,7 +253,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
 }
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={`rounded-xl border border-line bg-card p-5 shadow-card ${className}`}>{children}</section>;
+  return <section className={`rounded-2xl border border-line bg-card p-6 shadow-card ${className}`}>{children}</section>;
 }
 
 export function SkeletonRows({ rows = 4 }: { rows?: number }) {
@@ -271,12 +272,12 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
 /** A data table that scrolls sideways on small screens instead of squashing its columns. */
 export function Table({ head, children }: { head: ReactNode[]; children: ReactNode }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-card shadow-card">
+    <div className="overflow-x-auto rounded-2xl border border-line bg-card shadow-card">
       <table className="w-full min-w-[640px] border-collapse text-start text-[13.5px]">
         <thead>
-          <tr className="border-b border-line bg-sand/60 text-[11.5px] uppercase tracking-[0.05em] text-ink-2">
+          <tr className="border-b border-line text-[12.5px] text-muted">
             {head.map((h, i) => (
-              <th key={i} scope="col" className="px-4 py-2.5 text-start font-semibold">
+              <th key={i} scope="col" className="px-4 py-3 text-start font-medium">
                 {h}
               </th>
             ))}
@@ -287,3 +288,4 @@ export function Table({ head, children }: { head: ReactNode[]; children: ReactNo
     </div>
   );
 }
+

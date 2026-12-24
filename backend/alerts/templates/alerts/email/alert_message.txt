@@ -1,0 +1,16 @@
+{% autoescape off %}Hello {{ name }},
+
+{% if rose %}The weather risk on this trip has risen from {{ level_from }} to {{ level_to }}.{% else %}The weather risk on this trip has eased from {{ level_from }} to {{ level_to }}.{% endif %}
+
+Trip: {{ route }}{% if reference %} ({{ reference }}){% endif %}
+Departure: {{ departure }}
+{% if where %}Worst stretch ahead: {{ where }}
+{% endif %}Hazards: {{ hazards }}
+
+Open the trip in Lanecast to see the route, a safer time to leave, or another road:
+{{ link }}
+
+You get this because you are on the {{ organization }} fleet team. Choose which alerts reach your inbox under Fleet → Settings → Your alerts.
+
+— Lanecast
+{% endautoescape %}

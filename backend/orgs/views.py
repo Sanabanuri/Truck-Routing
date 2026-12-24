@@ -92,7 +92,7 @@ class OrganizationDeleteView(OrgScopedMixin, APIView):
         s.is_valid(raise_exception=True)
         if s.validated_data["confirm"].strip() != self.org.name:
             raise ValidationError({"confirm": "Type the organization's name exactly to delete it."})
-        self.org.delete()
+        services.delete_organization(self.org)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

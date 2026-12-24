@@ -6,12 +6,13 @@ import { Link } from "../lib/Link";
 import { navigate, usePath } from "../lib/router";
 import { useSession } from "../lib/useSession";
 import { useTheme } from "../lib/theme";
+import { AlertsBell } from "./Alerts";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 
 export function LogoMark({ size = 28 }: { size?: number }) {
   return (
     <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
-      <rect width="32" height="32" rx="7" fill="#1e2321" />
+      <rect width="32" height="32" rx="7" fill="#1d1d1f" />
       <path d="M7 24 L13.5 8 M25 24 L18.5 8" fill="none" stroke="#f2b632" strokeWidth="2.6" strokeLinecap="round" />
       <path d="M16 11v3M16 18v3" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
     </svg>
@@ -20,10 +21,10 @@ export function LogoMark({ size = 28 }: { size?: number }) {
 
 export function Brand({ tagline }: { tagline?: string }) {
   return (
-    <Link to="/" className="flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-amber">
+    <Link to="/" className="flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-accent">
       <LogoMark />
       <span>
-        <span className="block font-display text-[22px] font-bold leading-none tracking-[0.01em]">Lanecast</span>
+        <span className="block font-display text-[19px] font-semibold leading-none">Lanecast</span>
         {tagline && <span className="mt-0.5 block text-[12.5px] text-muted">{tagline}</span>}
       </span>
     </Link>
@@ -38,7 +39,7 @@ export function ThemeButton({ theme, onToggle }: { theme: "light" | "dark"; onTo
       onClick={onToggle}
       aria-label={theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
       title={theme === "dark" ? t("theme.light") : t("theme.dark")}
-      className="grid size-9 place-items-center rounded-lg border border-line-2 text-ink-2 transition hover:border-ink-2 hover:text-ink"
+      className="grid size-9 place-items-center rounded-full text-ink-2 transition hover:bg-hover hover:text-ink"
     >
       {theme === "dark" ? (
         <svg
@@ -83,7 +84,7 @@ function initials(nameOrEmail: string): string {
 /** Sign-in link, or the signed-in person's menu. */
 export function AccountMenu() {
   const { t } = useTranslation();
-  const { status, user, active, refresh } = useSession();
+  const { status, user, active, refresh, can } = useSession();
   const path = usePath();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -109,7 +110,7 @@ export function AccountMenu() {
     return (
       <Link
         to={`/login${next}`}
-        className="inline-flex h-9 items-center rounded-lg bg-ink px-3.5 text-[13.5px] font-semibold text-on-ink transition hover:opacity-90"
+        className="inline-flex h-8 items-center rounded-full bg-accent px-4 text-[13.5px] font-medium text-white transition hover:bg-accent-hover"
       >
         {t("auth.signIn")}
       </Link>
@@ -121,6 +122,10 @@ export function AccountMenu() {
     try {
       await auth.logout();
     } finally {
+      // Trips kept for offline use on the driver screen don't outlive the session on a shared phone.
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith("lanecast:driver:"))
+        .forEach((k) => localStorage.removeItem(k));
       await refresh();
       setBusy(false);
       setOpen(false);
@@ -128,7 +133,7 @@ export function AccountMenu() {
     }
   };
 
-  const item = "flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-start text-[13.5px] hover:bg-hover";
+  const item = "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start text-[13.5px] hover:bg-hover";
   return (
     <div ref={root} className="relative">
       <button
@@ -137,14 +142,14 @@ export function AccountMenu() {
         aria-expanded={open}
         aria-label={t("account.menu")}
         onClick={() => setOpen((o) => !o)}
-        className="grid size-9 place-items-center rounded-full bg-sign font-display text-[13px] font-bold text-white ring-offset-2 ring-offset-panel transition hover:ring-2 hover:ring-amber/60"
+        className="grid size-9 place-items-center rounded-full bg-ink-2 text-[12.5px] font-semibold text-on-ink ring-offset-2 ring-offset-panel transition hover:ring-2 hover:ring-line-2"
       >
         {initials(user.full_name || user.email)}
       </button>
       {open && (
         <div
           role="menu"
-          className="absolute end-0 top-11 z-30 w-64 animate-rise rounded-xl border border-line bg-panel p-1.5 shadow-float"
+          className="absolute end-0 top-11 z-30 w-64 animate-rise rounded-2xl border border-line bg-panel p-1.5 shadow-float"
         >
           <div className="border-b border-line px-3 pb-2.5 pt-1.5">
             <p className="truncate font-semibold">{user.full_name || user.email.split("@")[0]}</p>
@@ -165,6 +170,11 @@ export function AccountMenu() {
             >
               {t("nav.fleet")}
             </Link>
+            {can("trips.drive") && (
+              <Link role="menuitem" to="/driver" className={item} onClick={() => setOpen(false)}>
+                {t("nav.driver")}
+              </Link>
+            )}
             <Link role="menuitem" to="/account" className={item} onClick={() => setOpen(false)}>
               {t("nav.account")}
             </Link>
@@ -197,6 +207,7 @@ export function AppShell({ children, nav }: { children: ReactNode; nav?: ReactNo
             {nav}
             <LanguageSwitcher />
             <ThemeButton theme={theme} onToggle={toggleTheme} />
+            <AlertsBell />
             <AccountMenu />
           </div>
         </div>
@@ -213,7 +224,7 @@ function TopLink({ to, children }: { to: string; children: ReactNode }) {
     <Link
       to={to}
       aria-current={current ? "page" : undefined}
-      className={`rounded-lg px-3 py-1.5 font-medium transition ${current ? "bg-sand text-ink" : "text-ink-2 hover:text-ink"}`}
+      className={`rounded-full px-3.5 py-1.5 font-medium transition ${current ? "bg-sand text-ink" : "text-ink-2 hover:text-ink"}`}
     >
       {children}
     </Link>

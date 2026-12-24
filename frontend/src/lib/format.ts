@@ -28,7 +28,7 @@ function locale(): string {
 }
 
 // Intl formatters are expensive to build; keep one per locale + options.
-const cache = new Map<string, Intl.DateTimeFormat | Intl.NumberFormat>();
+const cache = new Map<string, Intl.DateTimeFormat | Intl.NumberFormat | Intl.RelativeTimeFormat>();
 function dtf(opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const key = `d|${locale()}|${JSON.stringify(opts)}`;
   let f = cache.get(key) as Intl.DateTimeFormat | undefined;
@@ -171,4 +171,37 @@ export function esc(value: unknown): string {
 /** "Route A" in the UI language (the backend names routes in English). */
 export function routeName(name: string): string {
   return i18n.t("route.name", { letter: name.slice(-1) });
+}
+
+/** "Fog, wind and heat" in the reader's language (Urdu/Arabic use their own comma and "and"). */
+export function list(items: string[]): string {
+  return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(items);
+}
+
+/** "Today", "Yesterday", or the date: headings for things grouped by day. */
+export function dayLabel(iso: string | Date, now: Date = new Date()): string {
+  const d = toDate(iso);
+  const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((midnight(d) - midnight(now)) / 86_400_000);
+  if (diff === 0 || diff === -1) {
+    const text = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }).format(diff, "day");
+    return text.charAt(0).toLocaleUpperCase(locale()) + text.slice(1);
+  }
+  return day(d);
+}
+
+/** How long ago, e.g. "12 min ago", "3 hours ago", "yesterday". */
+export function ago(iso: string | Date, now: number = Date.now()): string {
+  const secs = (toDate(iso).getTime() - now) / 1000;
+  const key = `r|${locale()}`;
+  let f = cache.get(key) as Intl.RelativeTimeFormat | undefined;
+  if (!f) {
+    f = new Intl.RelativeTimeFormat(locale(), { numeric: "auto", style: "short" });
+    cache.set(key, f);
+  }
+  const abs = Math.abs(secs);
+  if (abs < 45) return f.format(0, "second");
+  if (abs < 3600) return f.format(Math.round(secs / 60), "minute");
+  if (abs < 86400) return f.format(Math.round(secs / 3600), "hour");
+  return f.format(Math.round(secs / 86400), "day");
 }

@@ -10,6 +10,7 @@ import { useSession } from "../../lib/useSession";
 
 const SECTIONS: Array<{ path: string; key: string; perm: Perm | Perm[] | null }> = [
   { path: "/fleet/trips", key: "trips", perm: ["trips.view_all", "trips.view_own"] },
+  { path: "/fleet/alerts", key: "alerts", perm: null },
   { path: "/fleet/vehicles", key: "vehicles", perm: "vehicles.view" },
   { path: "/fleet/drivers", key: "drivers", perm: "drivers.view" },
   { path: "/fleet/routes", key: "routes", perm: "trips.view_all" },
@@ -86,7 +87,7 @@ export function FleetLayout({ children }: { children: ReactNode }) {
                   to={s.path}
                   aria-current={current ? "page" : undefined}
                   className={`whitespace-nowrap rounded-lg px-3 py-2 font-medium transition ${
-                    current ? "bg-ink text-on-ink" : "text-ink-2 hover:bg-hover hover:text-ink"
+                    current ? "bg-sand text-ink" : "text-ink-2 hover:bg-hover hover:text-ink"
                   }`}
                 >
                   {t(`fleet.nav.${s.key}`)}

@@ -44,12 +44,14 @@ class Reply:
         return jsonlib.loads(self.content)
 
 
-def _fetch(method: str, url: str, deadline_s: float, max_bytes: int, **kwargs: Any) -> Reply:
+def _fetch(
+    method: str, url: str, deadline_s: float, max_bytes: int, headers: dict | None = None, **kwargs: Any
+) -> Reply:
     if deadline_s <= 0:
         raise DeadlineExceeded(f"no time left for {url}")
     end = time.monotonic() + deadline_s
     timeout = (min(CONNECT_TIMEOUT_S, deadline_s), deadline_s)
-    headers = {"User-Agent": settings.HTTP_USER_AGENT}
+    headers = {**(headers or {}), "User-Agent": settings.HTTP_USER_AGENT}
     with requests.request(
         method, url, headers=headers, timeout=timeout, stream=True, allow_redirects=False, **kwargs
     ) as resp:
@@ -70,5 +72,7 @@ def get(url: str, *, deadline_s: float, params: dict | None = None, max_bytes: i
     return _fetch("GET", url, deadline_s, max_bytes, params=params)
 
 
-def post(url: str, *, deadline_s: float, json: Any = None, max_bytes: int = MAX_BYTES) -> Reply:
-    return _fetch("POST", url, deadline_s, max_bytes, json=json)
+def post(
+    url: str, *, deadline_s: float, json: Any = None, headers: dict | None = None, max_bytes: int = MAX_BYTES
+) -> Reply:
+    return _fetch("POST", url, deadline_s, max_bytes, headers=headers, json=json)

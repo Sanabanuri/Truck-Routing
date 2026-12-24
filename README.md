@@ -15,6 +15,8 @@ Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It
 6. The routes are ranked: no No Travel kilometres, then fewest Severe km, then fewest High km, then lowest average risk, then shortest time. The app says why the top route won and why each other route lost.
 7. The same routes are re-scored for departures over the next 48 h, and the app suggests the safest time to leave.
 8. The map shows the routes, every checkpoint (weather on hover), rest stops, a tag per route and a weather heatmap over the corridor. A 0–48 h slider drives the heatmap and moves a truck marker along the route.
+9. Saved trips are **watched**: every hour the trips leaving within 48 h, and those on the road, are re-planned on the latest forecast. When the risk on the road ahead changes, the team gets an alert in the app and by email, and the driver on WhatsApp ([ADR-0004](docs/adr/0004-trip-monitoring-and-alerts.md)).
+10. Drivers have their own screen (`/driver`, installable on a phone): their trips, the risk ahead in plain words, and big Start / Arrived buttons. It still shows the last trip list without signal.
 
 ## Risk profiles (`backend/routing/regions.py`, `backend/routing/risk.py`)
 
@@ -78,6 +80,10 @@ backend/   Django 5.2 LTS + Django REST Framework
   orgs/             companies, roles and permissions, members, invitations; tenancy.py holds the
                     org-scoped base views and fields every tenant API uses
   fleet/            vehicles, drivers, saved routes (templates), trips; services.py plans a trip
+                    and records the risk still ahead ("watch")
+  alerts/           alerts, per-person notifications, deliveries (email, WhatsApp), alert settings;
+                    services.py decides when a change is worth an alert, tasks.py re-checks trips
+                    hourly (Celery beat) and sends messages with retries; whatsapp.py is the Cloud API client
 ```
 
 **API**
@@ -95,6 +101,8 @@ The heatmap is a separate request, so the routes show up as soon as they are rea
 - `GET/POST /api/orgs`, `PATCH /api/orgs/<id>`, `POST /api/orgs/<id>/delete` (with the exact name), `POST /api/orgs/<id>/leave`.
 - `/api/orgs/<id>/members`, `/invitations` (+ `/resend`), `POST /api/invitations/preview`, `POST /api/invitations/accept`.
 - `/api/orgs/<id>/vehicles`, `/drivers`, `/templates`, `/trips` (filters: `status`, `from`, `to`, `vehicle`, `driver`, `q`; paginated), `POST /trips/<id>/plan`.
+- `POST /api/orgs/<id>/trips/<trip>/progress` `{status: in_progress | completed}`: start or finish a trip (dispatchers, and the trip's own driver). `GET /trips/<trip>/alerts`: that trip's alert history.
+- `GET /api/orgs/<id>/alerts` (`?unread=1`; paginated), `GET /alerts/unread-count`, `POST /alerts/<n>/read`, `POST /alerts/read-all`: the caller's own notifications. `GET/PATCH /api/orgs/<id>/alert-settings`: whether, and from which level, alerts also come by email.
 
 Every company-scoped URL checks the caller's membership first: someone outside the company gets 404,
 not 403, so ids of other companies' data reveal nothing.
@@ -104,7 +112,7 @@ not 403, so ids of other companies' data reveal nothing.
 | Owner | everything, including company settings, members and deletion |
 | Dispatcher | manage vehicles, drivers, saved routes and trips; see everything |
 | Safety officer, Viewer | read everything, change nothing |
-| Driver | see the vehicles and only the trips assigned to them |
+| Driver | see the vehicles and only the trips assigned to them; start and finish those trips |
 
 Requests are throttled per client: 300/min overall (600/min for a signed-in user), 20/min for plans, 90/min for place search, 30 invitations/hour (`THROTTLE_*`). Sign-in attempts are limited by allauth. Behind a proxy, set `TRUSTED_PROXY_COUNT` so the client address is read correctly; it is 0 by default, so a forged `X-Forwarded-For` header is ignored.
 
@@ -120,6 +128,7 @@ from a free tier to a self-hosted or commercial one is a settings change. See
 | Weather | Open-Meteo forecast + air quality | Hourly wind, gusts, rain, showers, snowfall, temperature, visibility and weather code, plus CAMS surface dust (best effort: an outage leaves dust empty, never fails the plan). Points snap to a 0.1° cell (~11 km). Up to 100 locations per request, each cell cached for 30 min. **The public endpoint is for non-commercial use only**: set `OPEN_METEO_URL` and `OPEN_METEO_API_KEY` before a paid launch. |
 | Places | Photon (OpenStreetMap) | Search-as-you-type through the backend. Self-host for production (`PHOTON_URL`). |
 | Map tiles | OpenFreeMap | Vector tiles, no key. Arabic and Urdu labels are shaped by the bundled MapLibre RTL text plugin, loaded only when needed. |
+| Driver messages | WhatsApp Cloud API (Meta) | Off unless `WHATSAPP_PROVIDER=meta`; development logs a masked line instead. Paid per message. Setup and template wording: [docs/whatsapp.md](docs/whatsapp.md). |
 
 ## Run locally
 
@@ -147,7 +156,7 @@ printed to the backend's console instead of being sent: copy the code from there
 
 ```bash
 cp .env.example .env
-docker compose up --build                     # http://localhost:8000: app, Celery worker, PostgreSQL + PostGIS, Redis
+docker compose up --build                     # http://localhost:8000: app, Celery worker and beat, PostgreSQL + PostGIS, Redis
 docker compose --profile routing up --build   # also self-hosted Valhalla truck routing (docs/valhalla.md)
 ```
 
@@ -221,12 +230,17 @@ Optional: `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend build argument)
 - **First calibration.** The risk thresholds come from published advisories, not yet from pilot
   data. Region detection uses coarse country outlines; towns right on a border may get the
   neighbouring profile (choose it in the form).
-- **Accounts.** The sign-in email can't be changed yet, there is no social or SSO login, and a
-  saved trip is re-checked only when someone presses Re-check (automatic monitoring is Phase 3).
+- **Accounts.** The sign-in email can't be changed yet, and there is no social or SSO login.
+- **Monitoring needs a scheduler.** The hourly re-check runs from Celery beat (the `beat` service in
+  Docker). Where there is none, such as Render's free plan, schedule `python manage.py recheck_trips`
+  as a cron job; without either, trips are re-checked only when someone presses Re-check.
+- **Alerts.** No browser push notifications yet, alert emails are in English only, and the morning
+  corridor digest is not built. Drivers are told of changes on WhatsApp only.
 - **Departure window.** Departure can be at most 5 days ahead, so the forecast covers the whole trip and the 48 h slider.
 
 ## Project docs
 
 - [docs/adr/](docs/adr/): architecture decisions
 - [docs/valhalla.md](docs/valhalla.md): running self-hosted truck routing
+- [docs/whatsapp.md](docs/whatsapp.md): WhatsApp alerts for drivers
 - [.github/pull_request_template.md](.github/pull_request_template.md): PR checklist

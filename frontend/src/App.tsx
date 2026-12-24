@@ -7,6 +7,7 @@ import { PlanningLoader } from "./components/PlanningLoader";
 import { tripFromQuery, tripToQuery } from "./lib/share";
 import { type Theme, useTheme } from "./lib/theme";
 import { ForecastDock } from "./components/ForecastDock";
+import { AlertsBell } from "./components/Alerts";
 import { LanguageSwitcher } from "./components/LanguageSwitcher";
 import { AccountMenu, Brand, ThemeButton } from "./components/Chrome";
 import { MapView } from "./components/MapView";
@@ -19,7 +20,7 @@ import { Link } from "./lib/Link";
 import { useSession } from "./lib/useSession";
 import { RISK, RISK_KEYS, km, routeName, shortPlace, tonnes, when } from "./lib/format";
 import { headlineText } from "./lib/risk";
-import { Swatch } from "./components/ui";
+import { Lane, Swatch } from "./components/ui";
 import type { Checkpoint, Heatmap, Plan, PlanRequest } from "./types";
 
 const SaveTripDialog = lazy(() => import("./pages/fleet/SaveTripDialog"));
@@ -111,7 +112,7 @@ function SaveToFleet({ request, vehicleId }: { request: PlanRequest; vehicleId: 
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="whitespace-nowrap rounded-[7px] bg-ink px-3 py-1.5 font-semibold text-on-ink hover:opacity-90"
+        className="whitespace-nowrap rounded-full bg-accent px-3.5 py-1.5 font-medium text-white transition hover:bg-accent-hover"
       >
         {t("trip.save")}
       </button>
@@ -150,6 +151,7 @@ const Panel = memo(function Panel(p: PanelProps) {
         <div className="ms-auto flex items-center gap-2">
           <LanguageSwitcher />
           <ThemeButton theme={p.theme} onToggle={p.onToggleTheme} />
+          <AlertsBell />
           <AccountMenu />
         </div>
       </header>
@@ -171,11 +173,7 @@ const Panel = memo(function Panel(p: PanelProps) {
           <div className="flex flex-col gap-2.5 rounded-[10px] bg-sand px-3.5 py-3">
             <div>
               <strong className="block font-display text-lg font-semibold">
-                {shortPlace(lastRequest.origin.label)}{" "}
-                <span aria-hidden className="inline-block rtl:-scale-x-100">
-                  →
-                </span>{" "}
-                {shortPlace(lastRequest.destination.label)}
+                <Lane from={shortPlace(lastRequest.origin.label)} to={shortPlace(lastRequest.destination.label)} />
               </strong>
               <span className="text-[12.5px] text-ink-2">
                 {t("trip.summary", {

@@ -136,7 +136,7 @@ function PasswordField({
   );
 }
 
-const linkCls = "font-semibold text-sign underline decoration-sign/30 underline-offset-[3px] hover:decoration-current";
+const linkCls = "font-medium text-accent hover:underline";
 
 export function LoginPage() {
   const { t } = useTranslation();

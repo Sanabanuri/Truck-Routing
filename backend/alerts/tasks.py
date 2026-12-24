@@ -1,0 +1,237 @@
+"""Background work: the hourly weather re-check of trips and sending alerts out.
+
+Celery beat runs `alerts.recheck_due_trips` every hour (see CELERY_BEAT_SCHEDULE).
+Without a worker, `manage.py recheck_trips` does the same from cron.
+"""
+
+from __future__ import annotations
+
+import logging
+from smtplib import SMTPException
+from zoneinfo import ZoneInfo
+
+from celery import shared_task
+from django.conf import settings
+from django.core.cache import cache
+from django.core.mail import send_mail
+from django.db import transaction
+from django.template.loader import render_to_string
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from rest_framework.exceptions import ValidationError
+
+from fleet.models import Trip
+from fleet.services import plan_trip
+from orgs.models import Membership
+from routing.providers import ProviderError
+from routing.risk import Risk
+
+from . import texts, whatsapp
+from .models import Alert, AlertPreference, Delivery
+from .services import RECHECK_EVERY, due_trips
+
+log = logging.getLogger(__name__)
+
+MAX_PER_RUN = 500  # one beat never queues more than this; the rest wait an hour
+LOCK_S = 10 * 60
+MAX_SEND_ATTEMPTS = 4
+
+
+@shared_task(name="alerts.recheck_due_trips")
+def recheck_due_trips() -> int:
+    ids = [str(pk) for pk in due_trips().values_list("pk", flat=True)[:MAX_PER_RUN]]
+    for trip_id in ids:
+        recheck_trip.delay(trip_id)
+    log.info("queued %d trip re-checks", len(ids))
+    return len(ids)
+
+
+@shared_task(
+    name="alerts.recheck_trip",
+    autoretry_for=(ProviderError,),
+    retry_backoff=120,
+    max_retries=2,
+    rate_limit="30/m",  # the free routing and weather services are shared; don't burst
+)
+def recheck_trip(trip_id: str) -> bool:
+    """Re-plan one trip. Returns whether it was planned. Safe to run twice: a lock and a freshness check."""
+    key = f"alerts:recheck:{trip_id}"
+    if not cache.add(key, 1, LOCK_S):
+        return False
+    try:
+        trip = (
+            Trip.objects.select_related("vehicle", "driver")
+            .filter(pk=trip_id, status__in=[Trip.Status.PLANNED, Trip.Status.IN_PROGRESS])
+            .first()
+        )
+        now = timezone.now()
+        if trip is None or (trip.planned_at and trip.planned_at > now - RECHECK_EVERY / 2):
+            return False
+        arrival = ((trip.summary or {}).get("route") or {}).get("arrival")
+        if trip.status == Trip.Status.IN_PROGRESS and arrival and (at := parse_datetime(arrival)) and at < now:
+            return False  # should have arrived: nothing ahead to watch
+        try:
+            plan_trip(trip)
+        except ValidationError:  # left the forecast window since it was queued
+            return False
+        return True
+    finally:
+        cache.delete(key)
+
+
+def _wants_email(alert: Alert, pref: AlertPreference) -> bool:
+    if not pref.email:
+        return False
+    if alert.kind == Alert.Kind.RISK_EASED:
+        return alert.level_from >= pref.email_level  # they heard it rise; tell them it passed
+    return alert.level_to >= pref.email_level
+
+
+@shared_task(name="alerts.deliver")
+def deliver_alert(alert_id: str) -> int:
+    """Create one delivery per outside channel and recipient, then send each. Idempotent."""
+    alert = Alert.objects.select_related("trip__driver").filter(pk=alert_id).first()
+    if alert is None:
+        return 0
+    memberships = {
+        m.user_id: m
+        for m in Membership.objects.select_related("alert_preference", "user").filter(
+            organization_id=alert.organization_id, user_id__in=alert.notifications.values("user_id")
+        )
+    }
+    for user_id, membership in memberships.items():
+        if membership.user.is_active and _wants_email(alert, AlertPreference.for_membership(membership)):
+            Delivery.objects.get_or_create(alert=alert, channel=Delivery.Channel.EMAIL, user_id=user_id)
+
+    driver = alert.trip.driver
+    serious = alert.level_to >= Risk.HIGH or alert.kind == Alert.Kind.RISK_EASED
+    if (
+        whatsapp.enabled()
+        and serious
+        and driver is not None
+        and driver.is_active
+        and driver.phone
+        and driver.whatsapp_opt_in_at is not None
+    ):
+        Delivery.objects.get_or_create(alert=alert, channel=Delivery.Channel.WHATSAPP, driver=driver)
+
+    pending = list(alert.deliveries.filter(status=Delivery.Status.PENDING).values_list("pk", flat=True))
+    for pk in pending:
+        send_delivery.delay(pk)
+    return len(pending)
+
+
+def _short(label: str) -> str:
+    """ "Karachi, Sindh, PK" → "Karachi": the way the app names places in lists."""
+    return label.split(",", 1)[0].strip() or label
+
+
+def _route(trip: Trip) -> str:
+    return f"{_short(trip.origin_label)} → {_short(trip.destination_label)}"
+
+
+def _local(dt, tz: str | None) -> str:
+    """A time in the zone it happens in, with that zone's abbreviation (e.g. "25 Dec 02:00 PKT")."""
+    try:
+        dt = dt.astimezone(ZoneInfo(tz or "UTC"))
+    except (KeyError, ValueError):
+        pass
+    return dt.strftime("%d %b %H:%M %Z").strip()
+
+
+def _where(watch: dict, lang: str) -> str:
+    eta = parse_datetime(watch.get("eta") or "")
+    if eta is None:
+        return ""
+    km = watch.get("km")
+    when = _local(eta, watch.get("tz"))
+    if km is None:
+        return when
+    return f"km {km:,.0f} · {when}" if lang == "en" else f"{km:,.0f} km · {when}"
+
+
+def _email(delivery: Delivery) -> None:
+    alert, user = delivery.alert, delivery.user
+    trip = alert.trip
+    ctx = {
+        "name": user.display_name,
+        "route": _route(trip),
+        "reference": trip.reference,
+        "departure": _local(trip.departure, ((trip.summary or {}).get("route") or {}).get("origin_tz")),
+        "rose": alert.kind == Alert.Kind.RISK_ROSE,
+        "level_from": texts.level(alert.level_from),
+        "level_to": texts.level(alert.level_to),
+        "where": _where(alert.watch, "en"),
+        "hazards": texts.factors(alert.watch.get("factors", [])),
+        "link": f"{settings.FRONTEND_URL}/fleet/alerts",
+        "organization": alert.organization.name,
+    }
+    subject = " ".join(render_to_string("alerts/email/alert_subject.txt", ctx).split())
+    send_mail(subject, render_to_string("alerts/email/alert_message.txt", ctx), None, [user.email])
+
+
+def _whatsapp(delivery: Delivery) -> str:
+    alert, driver = delivery.alert, delivery.driver
+    trip, lang = alert.trip, driver.language
+    rose = alert.kind == Alert.Kind.RISK_ROSE
+    return whatsapp.send_template(
+        driver.phone,
+        settings.WHATSAPP_TEMPLATE_RISK if rose else settings.WHATSAPP_TEMPLATE_EASED,
+        lang,
+        [
+            _route(trip),
+            texts.level(alert.level_to, lang),
+            _where(alert.watch, lang) or "—",
+            texts.factors(alert.watch.get("factors", []), lang),
+        ],
+    )
+
+
+@shared_task(name="alerts.send_delivery", bind=True, max_retries=MAX_SEND_ATTEMPTS - 1)
+def send_delivery(self, delivery_id: int) -> str:
+    # One sender at a time per delivery, so a re-queued copy can't send the message twice.
+    key = f"alerts:delivery:{delivery_id}"
+    if not cache.add(key, 1, LOCK_S):
+        return "busy"
+    try:
+        return _send(self, delivery_id)
+    finally:
+        cache.delete(key)
+
+
+def _send(task, delivery_id: int) -> str:
+    with transaction.atomic():
+        delivery = (
+            Delivery.objects.select_for_update()
+            .select_related("alert__trip", "alert__organization", "user", "driver")
+            .filter(pk=delivery_id, status=Delivery.Status.PENDING)
+            .first()
+        )
+        if delivery is None:
+            return "skipped"
+        delivery.attempts += 1
+        delivery.save(update_fields=["attempts"])
+
+    transient = True
+    try:
+        if delivery.channel == Delivery.Channel.EMAIL:
+            _email(delivery)
+        else:
+            delivery.provider_id = _whatsapp(delivery)
+    except (SMTPException, OSError) as exc:
+        error = type(exc).__name__
+    except whatsapp.WhatsAppError as exc:
+        error, transient = str(exc), exc.transient
+    else:
+        delivery.status, delivery.sent_at, delivery.error = Delivery.Status.SENT, timezone.now(), ""
+        delivery.save(update_fields=["status", "sent_at", "error", "provider_id"])
+        return "sent"
+
+    delivery.error = error[:200]
+    if transient and delivery.attempts < MAX_SEND_ATTEMPTS:
+        delivery.save(update_fields=["error"])
+        raise task.retry(countdown=60 * 2**delivery.attempts)
+    delivery.status = Delivery.Status.FAILED
+    delivery.save(update_fields=["status", "error"])
+    log.warning("delivery %s (%s) failed: %s", delivery.pk, delivery.channel, delivery.error)
+    return "failed"

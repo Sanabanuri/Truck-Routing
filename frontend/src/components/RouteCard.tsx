@@ -32,7 +32,7 @@ export function RiskBar({ route }: { route: Route }) {
       )}
       {route.summary.unknown_km > 0 && (
         <span
-          className="min-w-[3px] bg-[repeating-linear-gradient(45deg,#cfc8b8_0_3px,#ebe7dc_3px_6px)]"
+          className="min-w-[3px] bg-[repeating-linear-gradient(45deg,var(--color-line-2)_0_3px,var(--color-sand)_3px_6px)]"
           style={{ flexGrow: route.summary.unknown_km / total }}
           title={t("route.noForecast")}
         />
@@ -83,7 +83,7 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
           )}
         </div>
         {recommended ? (
-          <span className="shrink-0 rounded-[5px] bg-sign-soft px-2 py-0.5 text-[11.5px] font-semibold uppercase tracking-wider text-sign">
+          <span className="shrink-0 rounded-[5px] bg-sign-soft px-2 py-0.5 text-[12px] font-medium text-sign">
             {t("route.recommended")}
           </span>
         ) : (

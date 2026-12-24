@@ -7,7 +7,7 @@ import { DEFAULT_VEHICLE } from "../lib/share";
 import type { FleetVehicle } from "../lib/fleet";
 import type { IntervalKm, Place, PlanRequest, RegionCode } from "../types";
 import { PlaceInput } from "./PlaceInput";
-import { Spinner, Toggle, inputCls, labelCls } from "./ui";
+import { inputCls, labelCls, Lane, Spinner, Toggle } from "./ui";
 
 const INTERVALS: IntervalKm[] = [10, 25, 50];
 const MAX_DAYS_AHEAD = 5;
@@ -348,7 +348,7 @@ export function TripForm({ initial, busy, fleet, initialVehicleId = null, onSubm
       <button
         type="submit"
         disabled={busy}
-        className="mt-0.5 flex h-11 items-center justify-center gap-2.5 rounded-[9px] bg-ink font-display text-[17px] font-semibold tracking-wide text-on-ink transition hover:opacity-90 active:translate-y-px disabled:cursor-progress disabled:opacity-85"
+        className="mt-0.5 flex h-11 items-center justify-center gap-2.5 rounded-full bg-accent text-[16px] font-medium text-white transition hover:bg-accent-hover active:scale-[0.99] disabled:cursor-progress disabled:opacity-85"
       >
         {busy ? (
           <>
@@ -365,13 +365,13 @@ export function TripForm({ initial, busy, fleet, initialVehicleId = null, onSubm
           <button
             key={`${ex.origin.name}-${ex.destination.name}`}
             type="button"
-            className="font-medium text-sign underline decoration-sign/30 underline-offset-[3px] hover:decoration-current"
+            className="font-medium text-accent hover:underline"
             onClick={() => {
               setOrigin(ex.origin);
               setDestination(ex.destination);
             }}
           >
-            {ex.origin.name} <span className="inline-block rtl:-scale-x-100">→</span> {ex.destination.name}
+            <Lane from={ex.origin.name} to={ex.destination.name} />
           </button>
         ))}
       </div>

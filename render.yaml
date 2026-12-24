@@ -1,7 +1,10 @@
 # Render blueprint: New > Blueprint > pick this repo.
 # Accounts need a database: this uses Render's free PostgreSQL, which Render deletes after
 # 30 days unless upgraded. Fine for demos; use a paid database before real customers.
-# No Redis on the free plan: Celery tasks (invitation emails) run inline in the web process.
+# No Redis on the free plan: Celery tasks (invitation and alert emails) run inline in the web process,
+# and there is no beat scheduler, so trips are not re-checked by themselves. To turn monitoring on,
+# add a Render cron job running `python manage.py recheck_trips` every hour (paid), or move to a
+# plan with a worker and Redis.
 databases:
   - name: lanecast-db
     plan: free

@@ -14,3 +14,6 @@ CELERY_TASK_ALWAYS_EAGER = CELERY_BROKER_URL.startswith("memory://")
 from config.observability import init_sentry  # noqa: E402
 
 init_sentry(SENTRY_DSN, environment=APP_ENV, release=APP_VERSION, traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE)
+
+# WhatsApp alerts are logged, masked, instead of sent.
+WHATSAPP_PROVIDER = env_str("WHATSAPP_PROVIDER", "console")

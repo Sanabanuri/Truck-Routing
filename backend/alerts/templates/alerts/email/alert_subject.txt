@@ -1,0 +1,1 @@
+{% autoescape off %}{% if rose %}{{ level_to }} risk ahead{% else %}Risk eased to {{ level_to }}{% endif %}: {{ route }}{% if reference %} ({{ reference }}){% endif %}{% endautoescape %}

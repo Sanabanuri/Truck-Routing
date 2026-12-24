@@ -2,24 +2,73 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
 from routing import planner, regions
+from routing.risk import Risk
 from routing.serializers import MAX_DAYS_AHEAD
 
 from .models import Trip
 
+# Forecasts are fetched from a day back (open_meteo.PAST_DAYS), so a trip on the
+# road can be re-planned from its real departure for most of a day.
+ON_ROAD_LOOKBACK = timedelta(hours=23)
 
-def summarize(plan: dict) -> dict:
-    """The few facts a trip list needs from a full plan (which is ~100x larger)."""
+
+def _chosen_route(plan: dict) -> dict | None:
     rec = plan["recommendation"]
     chosen_id = rec["route_id"] or (rec["ranking"][0] if rec["ranking"] else None)
-    route = next((r for r in plan["routes"] if r["id"] == chosen_id), None)
+    return next((r for r in plan["routes"] if r["id"] == chosen_id), None)
+
+
+def watch(route: dict | None, now: datetime) -> dict | None:
+    """The worst conditions still ahead of the truck on its route.
+
+    Stretches the truck has already driven past no longer matter, so only
+    checkpoints it reaches from `now` on count. Of those at the worst level,
+    the first one is reported: it is where the driver meets the trouble.
+    """
+    if route is None:
+        return None
+    checkpoints = route.get("checkpoints")
+    if checkpoints is None:  # a condensed plan: only the whole-route figure is known
+        level = route.get("summary", {}).get("max_level")
+        return None if level is None else {"level": level, "km": None, "eta": None, "tz": None, "factors": []}
+    ahead = [
+        cp for cp in checkpoints if cp.get("risk") and (eta := parse_datetime(cp["eta"])) is not None and eta >= now
+    ]
+    if not ahead:
+        return None
+    worst = max(ahead, key=lambda cp: (cp["risk"]["level"], -cp["km"]))
+    factors = sorted(
+        (name for name, lvl in worst["risk"]["factors"].items() if lvl >= Risk.MODERATE),
+        key=lambda name: -worst["risk"]["factors"][name],
+    )
+    return {
+        "level": worst["risk"]["level"],
+        "km": worst["km"],
+        "eta": worst["eta"],
+        "tz": worst["tz"],
+        "factors": factors[:3],
+    }
+
+
+def summarize(plan: dict, now: datetime | None = None) -> dict:
+    """The few facts a trip list needs from a full plan (which is ~100x larger)."""
+    rec = plan["recommendation"]
+    route = _chosen_route(plan)
     best = plan.get("best_departure")
-    out = {"status": rec["status"], "headline": rec["headline"], "region": plan["region"]["code"], "route": None}
+    out = {
+        "status": rec["status"],
+        "headline": rec["headline"],
+        "region": plan["region"]["code"],
+        "route": None,
+        "watch": watch(route, now or timezone.now()),
+    }
     if route is not None:
         out["route"] = {
             "name": route["name"],
@@ -38,9 +87,13 @@ def summarize(plan: dict) -> dict:
     return out
 
 
-def _check_window(departure) -> None:
+def _check_window(trip: Trip) -> None:
     now = timezone.now()
-    if departure < now - timedelta(hours=1):
+    departure = trip.departure
+    lookback = ON_ROAD_LOOKBACK if trip.status == Trip.Status.IN_PROGRESS else timedelta(hours=1)
+    if departure < now - lookback:
+        if trip.status == Trip.Status.IN_PROGRESS:
+            raise ValidationError({"detail": "This trip left more than a day ago, beyond the forecasts kept."})
         raise ValidationError({"departure": "This trip's departure has passed. Set a new departure to plan it."})
     if departure > now + timedelta(days=MAX_DAYS_AHEAD):
         raise ValidationError(
@@ -62,12 +115,17 @@ def request_for(trip: Trip) -> planner.TripRequest:
 
 
 def plan_trip(trip: Trip) -> dict:
-    """Run the planner for a saved trip and store its summary. Raises ProviderError."""
+    """Run the planner for a saved trip, store its summary and raise any alert. Raises ProviderError."""
     if trip.status not in {Trip.Status.PLANNED, Trip.Status.IN_PROGRESS}:
         raise ValidationError({"detail": "Only planned trips and trips on the road can be planned."})
-    _check_window(trip.departure)
+    _check_window(trip)
     result = planner.plan(request_for(trip))
+    previous = trip.summary
     trip.summary = summarize(result)
     trip.planned_at = timezone.now()
     trip.save(update_fields=["summary", "planned_at", "updated_at"])
+
+    from alerts.services import evaluate  # alerts builds on fleet, not the other way round
+
+    evaluate(trip, previous)
     return result

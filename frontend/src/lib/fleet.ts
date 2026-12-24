@@ -13,7 +13,8 @@ export type Perm =
   | "fleet.manage"
   | "trips.view_all"
   | "trips.view_own"
-  | "trips.manage";
+  | "trips.manage"
+  | "trips.drive";
 
 export interface User {
   id: number;
@@ -72,10 +73,16 @@ export interface FleetVehicle {
   is_active: boolean;
 }
 
+export type DriverLanguage = "ur" | "en" | "ar";
+export const DRIVER_LANGUAGES: DriverLanguage[] = ["ur", "en", "ar"];
+
 export interface Driver {
   id: string;
   name: string;
   phone: string;
+  language: DriverLanguage;
+  /** When the driver agreed to WhatsApp messages; null without consent. */
+  whatsapp_opt_in_at: string | null;
   membership: number | null;
   member_email: string | null;
   is_active: boolean;
@@ -127,6 +134,16 @@ export interface TripSummary {
     truck_aware: boolean;
   } | null;
   best_departure: { departure: string; improves_on_now: boolean } | null;
+  /** The worst conditions still ahead of the truck (absent on summaries from before monitoring). */
+  watch?: TripWatch | null;
+}
+
+export interface TripWatch {
+  level: number;
+  km: number | null;
+  eta: string | null;
+  tz: string | null;
+  factors: string[];
 }
 
 export interface Trip extends RouteInputs {
@@ -160,7 +177,7 @@ export type TripInput = RouteInputs & {
 };
 export type TemplateInput = RouteInputs & { name: string; vehicle: string | null };
 export type VehicleInput = Omit<FleetVehicle, "id">;
-export type DriverInput = Omit<Driver, "id" | "member_email">;
+export type DriverInput = Omit<Driver, "id" | "member_email" | "whatsapp_opt_in_at"> & { whatsapp_opt_in?: boolean };
 
 const org = (id: string) => `orgs/${id}`;
 
@@ -216,5 +233,54 @@ export const fleetApi = {
       request<Page<Trip>>(`${org(orgId)}/trips${query}`, { signal }),
     plan: (orgId: string, id: string) =>
       request<{ trip: Trip; plan: unknown }>(`${org(orgId)}/trips/${id}/plan`, { method: "POST" }),
+    /** A driver starting or finishing their own trip. */
+    progress: (orgId: string, id: string, status: "in_progress" | "completed") =>
+      request<Trip>(`${org(orgId)}/trips/${id}/progress`, { method: "POST", body: json({ status }) }),
+    alerts: (orgId: string, id: string, signal?: AbortSignal) =>
+      request<TripAlert[]>(`${org(orgId)}/trips/${id}/alerts`, { signal }),
+  },
+
+  alerts: {
+    page: (orgId: string, query: string, signal?: AbortSignal) =>
+      request<Page<AlertNotification>>(`${org(orgId)}/alerts${query}`, { signal }),
+    unreadCount: (orgId: string, signal?: AbortSignal) =>
+      request<{ count: number }>(`${org(orgId)}/alerts/unread-count`, { signal }),
+    read: (orgId: string, id: number) =>
+      request<AlertNotification>(`${org(orgId)}/alerts/${id}/read`, { method: "POST" }),
+    readAll: (orgId: string) => request<{ updated: number }>(`${org(orgId)}/alerts/read-all`, { method: "POST" }),
+    settings: (orgId: string) => request<AlertSettings>(`${org(orgId)}/alert-settings`),
+    saveSettings: (orgId: string, body: Partial<AlertSettings>) =>
+      request<AlertSettings>(`${org(orgId)}/alert-settings`, { method: "PATCH", body: json(body) }),
   },
 };
+
+export interface TripAlert {
+  id: string;
+  kind: "risk_rose" | "risk_eased";
+  severity: "info" | "warning" | "critical";
+  level_from: number;
+  level_to: number;
+  watch: Partial<TripWatch>;
+  created_at: string;
+  trip: {
+    id: string;
+    origin: string;
+    destination: string;
+    reference: string;
+    departure: string;
+    status: TripStatus;
+  };
+}
+
+export interface AlertNotification {
+  id: number;
+  alert: TripAlert;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface AlertSettings {
+  email: boolean;
+  /** Email when the risk reaches this level, 1 (moderate) to 4 (no travel). */
+  email_level: number;
+}

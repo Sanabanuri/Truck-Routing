@@ -29,6 +29,7 @@ class Perm(StrEnum):
     TRIPS_VIEW_ALL = "trips.view_all"  # every trip and template
     TRIPS_VIEW_OWN = "trips.view_own"  # trips assigned to the member as a driver
     TRIPS_MANAGE = "trips.manage"  # create, edit, plan, templates
+    TRIPS_DRIVE = "trips.drive"  # start and finish the trips assigned to the member as a driver
 
 
 _READ_ALL = frozenset({Perm.MEMBERS_VIEW, Perm.VEHICLES_VIEW, Perm.DRIVERS_VIEW, Perm.TRIPS_VIEW_ALL})
@@ -39,8 +40,11 @@ ROLE_PERMS: dict[str, frozenset[Perm]] = {
     # Safety reads everything today; trip approvals arrive with Phase 4.
     Role.SAFETY: _READ_ALL,
     Role.VIEWER: _READ_ALL,
-    Role.DRIVER: frozenset({Perm.VEHICLES_VIEW, Perm.TRIPS_VIEW_OWN}),
+    Role.DRIVER: frozenset({Perm.VEHICLES_VIEW, Perm.TRIPS_VIEW_OWN, Perm.TRIPS_DRIVE}),
 }
+
+# Who hears about every trip's weather alerts. A driver hears only about their own trips.
+ALERT_ROLES = frozenset({Role.OWNER, Role.DISPATCHER, Role.SAFETY})
 
 
 def perms_for(role: str) -> frozenset[Perm]:

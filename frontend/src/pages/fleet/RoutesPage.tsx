@@ -20,6 +20,7 @@ import { useOrgData } from "./useOrgData";
 import { RouteFields } from "./routeFields";
 import { type RouteState, plannerLink, toPlace, toPoint } from "./route";
 import { TripEditor } from "./TripsPage";
+import { Lane } from "../../components/ui";
 
 function TemplateEditor({
   template,
@@ -190,8 +191,7 @@ export function RoutesPage() {
               <div>
                 <h2 className="font-display text-[17px] font-semibold">{tpl.name}</h2>
                 <p className="mt-0.5 text-[13px] text-ink-2">
-                  {shortPlace(tpl.origin.label)} <span className="inline-block rtl:-scale-x-100">→</span>{" "}
-                  {shortPlace(tpl.destination.label)}
+                  <Lane from={shortPlace(tpl.origin.label)} to={shortPlace(tpl.destination.label)} />
                 </p>
                 <p className="mt-1 text-[12px] text-muted">
                   {t("routes.crow", { d: km(Math.round(crowKm(tpl.origin, tpl.destination))) })}
@@ -203,7 +203,7 @@ export function RoutesPage() {
               <div className="mt-auto flex flex-wrap gap-1.5">
                 <Link
                   to={plannerLink(tpl, tpl.vehicle ? vehicleById.get(tpl.vehicle) : null)}
-                  className="inline-flex h-8 items-center rounded-lg bg-ink px-2.5 text-[13px] font-semibold text-on-ink hover:opacity-90"
+                  className="inline-flex h-8 items-center rounded-full bg-accent px-3.5 text-[13px] font-medium text-white transition hover:bg-accent-hover"
                 >
                   {t("routes.plan")}
                 </Link>

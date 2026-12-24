@@ -13,7 +13,7 @@ from django.utils import timezone
 from orgs.models import Invitation, Membership, Organization, hash_token
 from orgs.roles import ROLE_PERMS, Perm, Role
 
-from .helpers import add_member, make_driver, make_org, make_user
+from .helpers import add_member, make_driver, make_org, make_trip, make_user, make_vehicle
 
 
 class ApiCase(TestCase):
@@ -89,6 +89,19 @@ class Organizations(ApiCase):
         self.assertEqual(self.post(self.url("/delete"), {"confirm": "Indus Freight"}).status_code, 204)
         self.assertFalse(Organization.objects.exists())
         self.assertFalse(Membership.objects.exists())
+
+    def test_delete_takes_trips_and_their_alerts_with_it(self):
+        from alerts.models import Alert, Notification
+        from fleet.models import Trip, Vehicle
+
+        trip = make_trip(self.org, make_vehicle(self.org))
+        alert = Alert.objects.create(
+            organization=self.org, trip=trip, kind="risk_rose", severity="warning", level_from=0, level_to=2
+        )
+        Notification.objects.create(alert=alert, user=self.owner)
+        self.assertEqual(self.post(self.url("/delete"), {"confirm": "Indus Freight"}).status_code, 204)
+        self.assertFalse(Organization.objects.exists())
+        self.assertFalse(Trip.objects.exists() or Vehicle.objects.exists() or Notification.objects.exists())
 
 
 class Members(ApiCase):

@@ -12,8 +12,9 @@ import {
   Table,
   TextField,
 } from "../../components/kit";
+import { Toggle } from "../../components/ui";
 import { ApiError } from "../../lib/api";
-import { type Driver, type Member, fleetApi } from "../../lib/fleet";
+import { DRIVER_LANGUAGES, type Driver, type DriverLanguage, type Member, fleetApi } from "../../lib/fleet";
 import { useSession } from "../../lib/useSession";
 import { FleetLayout } from "./FleetLayout";
 import { useOrgData } from "./useOrgData";
@@ -32,6 +33,8 @@ function DriverEditor({
   const orgId = active?.organization.id ?? "";
   const [name, setName] = useState(driver?.name ?? "");
   const [phone, setPhone] = useState(driver?.phone ?? "");
+  const [language, setLanguage] = useState<DriverLanguage>(driver?.language ?? "ur");
+  const [optIn, setOptIn] = useState(Boolean(driver?.whatsapp_opt_in_at));
   const [membership, setMembership] = useState<string>(driver?.membership ? String(driver.membership) : "");
   const [members, setMembers] = useState<Member[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,7 +48,14 @@ function DriverEditor({
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const body = { name: name.trim(), phone: phone.trim(), membership: membership ? Number(membership) : null };
+    const body = {
+      name: name.trim(),
+      phone: phone.trim(),
+      language,
+      // Consent belongs to a number: changing the number asks for it again.
+      whatsapp_opt_in: optIn && Boolean(phone.trim()),
+      membership: membership ? Number(membership) : null,
+    };
     try {
       if (driver) await fleetApi.drivers.update(orgId, driver.id, body);
       else await fleetApi.drivers.create(orgId, { ...body, is_active: true });
@@ -94,6 +104,30 @@ function DriverEditor({
           error={error?.fields.phone}
           dir="ltr"
         />
+        <SelectField
+          label={t("drivers.languageLabel")}
+          value={language}
+          onChange={(e) => setLanguage(e.target.value as DriverLanguage)}
+          hint={t("drivers.languageHint")}
+          error={error?.fields.language}
+        >
+          {DRIVER_LANGUAGES.map((l) => (
+            <option key={l} value={l}>
+              {t(`drivers.languages.${l}`)}
+            </option>
+          ))}
+        </SelectField>
+        <div className="rounded-xl border border-line bg-panel px-3.5 py-3">
+          <Toggle checked={optIn && Boolean(phone.trim())} onChange={setOptIn}>
+            {t("drivers.whatsapp")}
+          </Toggle>
+          <p className="mt-1.5 text-[12.5px] text-muted">
+            {phone.trim() ? t("drivers.whatsappHint") : t("drivers.whatsappNeedsPhone")}
+          </p>
+          {error?.fields.whatsapp_opt_in && (
+            <p className="mt-1 text-[12.5px] text-danger">{error.fields.whatsapp_opt_in}</p>
+          )}
+        </div>
         {members && (
           <SelectField
             label={t("drivers.fields.login")}
@@ -181,9 +215,12 @@ export function DriversPage() {
               <td className="px-4 py-3 font-medium">{d.name}</td>
               <td className="px-4 py-3 tabular-nums">
                 {d.phone ? (
-                  <a href={`tel:${d.phone}`} dir="ltr" className="hover:underline">
-                    {d.phone}
-                  </a>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <a href={`tel:${d.phone}`} dir="ltr" className="hover:underline">
+                      {d.phone}
+                    </a>
+                    {d.whatsapp_opt_in_at && <Badge tone="green">{t("drivers.whatsappOn")}</Badge>}
+                  </span>
                 ) : (
                   "—"
                 )}

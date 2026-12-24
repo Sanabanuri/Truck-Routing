@@ -30,13 +30,26 @@ export function Toggle({
       <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span
         aria-hidden
-        className="relative h-[18px] w-8 rounded-full bg-line-2 transition-colors peer-checked:bg-sign peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-amber after:absolute after:left-0.5 after:top-0.5 after:size-3.5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-3.5"
+        className="relative h-[18px] w-8 rounded-full bg-line-2 transition-colors peer-checked:bg-sign peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent after:absolute after:left-0.5 after:top-0.5 after:size-3.5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-3.5"
       />
       {children}
     </label>
   );
 }
 
-export const labelCls = "text-[11.5px] font-semibold uppercase tracking-[0.06em] text-ink-2";
+export const labelCls = "text-[13px] font-medium text-ink-2";
 export const inputCls =
-  "h-10 w-full rounded-lg border border-line-2 bg-card px-3 transition hover:border-muted focus:border-ink focus:outline-none focus:ring-3 focus:ring-amber/35 aria-[invalid=true]:border-danger";
+  "h-10 w-full rounded-[10px] border border-line-2 bg-card px-3 text-[15px] transition placeholder:text-muted hover:border-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15 aria-[invalid=true]:border-danger";
+
+/**
+ * "Karachi → Lahore". The pair is isolated (<bdi>) and takes the direction of the place
+ * names themselves, so the arrow always points from the origin to the destination:
+ * Latin names in an Urdu page stay left-to-right, Urdu names turn the arrow around.
+ */
+export function Lane({ from, to }: { from: ReactNode; to: ReactNode }) {
+  return (
+    <bdi>
+      {from} <span className="inline-block [&:dir(rtl)]:-scale-x-100">→</span> {to}
+    </bdi>
+  );
+}

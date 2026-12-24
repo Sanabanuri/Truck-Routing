@@ -37,7 +37,7 @@ export function OnboardingPage() {
     <AppShell>
       <main className="mx-auto max-w-lg px-4 py-12">
         <Card className="animate-rise">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-sign">{t("onboarding.step")}</p>
+          <p className="text-[13px] font-medium text-muted">{t("onboarding.step")}</p>
           <h1 className="mt-1 font-display text-2xl font-bold">
             {memberships.length ? t("onboarding.titleAnother") : t("onboarding.title")}
           </h1>

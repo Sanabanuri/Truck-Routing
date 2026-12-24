@@ -19,6 +19,7 @@ urlpatterns = [
     path("api/", include("accounts.urls")),
     path("api/", include("orgs.urls")),
     path("api/", include("fleet.urls")),
+    path("api/", include("alerts.urls")),
     path("api/", include("routing.urls")),
     re_path(r"^(?!api/).*$", spa),
 ]

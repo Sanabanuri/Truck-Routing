@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, time
 
+from django.db import transaction
 from django.db.models import ProtectedError, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -127,6 +128,13 @@ class TripViewSet(OrgScopedViewSet):
     def perform_create(self, serializer) -> None:
         serializer.save(organization=self.org, created_by=self.request.user)
 
+    def required_perm(self, request):
+        if self.action == "progress":
+            return (Perm.TRIPS_MANAGE, Perm.TRIPS_DRIVE)
+        if self.action == "alerts":
+            return self.read_perm
+        return super().required_perm(request)
+
     def get_throttles(self):
         if self.action == "plan":
             return [PlanThrottle()]
@@ -141,6 +149,42 @@ class TripViewSet(OrgScopedViewSet):
         except ProviderError as exc:
             return provider_error_response(exc)
         return Response({"trip": self.get_serializer(trip).data, "plan": result})
+
+    # The two steps a driver takes from the road. Anything else stays with dispatch.
+    PROGRESS = {Trip.Status.IN_PROGRESS: Trip.Status.PLANNED, Trip.Status.COMPLETED: Trip.Status.IN_PROGRESS}
+
+    @action(detail=True, methods=["post"])
+    def progress(self, request, org_id, pk=None):
+        """Start or finish a trip: {"status": "in_progress" | "completed"}."""
+        target = request.data.get("status") if isinstance(request.data, dict) else None
+        if target not in self.PROGRESS:
+            raise ValidationError({"status": "Use in_progress or completed."})
+        with transaction.atomic():
+            trip = self.get_queryset().select_for_update(of=("self",)).get(pk=self.get_object().pk)
+            if trip.status != self.PROGRESS[target]:
+                raise ValidationError(
+                    {
+                        "status": f"A trip that is {trip.get_status_display().lower()} can't become "
+                        f"{Trip.Status(target).label.lower()}."
+                    }
+                )
+            trip.status = target
+            trip.save(update_fields=["status", "updated_at"])
+            if target == Trip.Status.IN_PROGRESS:
+                from alerts.tasks import recheck_trip  # watch the road ahead from the real start
+
+                trip_id = str(trip.pk)
+                transaction.on_commit(lambda: recheck_trip.delay(trip_id))
+        return Response(self.get_serializer(trip).data)
+
+    @action(detail=True, methods=["get"], pagination_class=None)
+    def alerts(self, request, org_id, pk=None):
+        """This trip's alert history, newest first."""
+        from alerts.serializers import AlertSerializer
+
+        trip = self.get_object()
+        alerts = trip.alerts.select_related("trip")[:50]
+        return Response(AlertSerializer(alerts, many=True).data)
 
     def destroy(self, request, *args, **kwargs):
         trip = self.get_object()

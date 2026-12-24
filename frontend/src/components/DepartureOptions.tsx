@@ -74,7 +74,7 @@ export function DepartureOptions({ options, best, tz, onPick, disabled }: Props)
               } disabled:opacity-100`}
             >
               {isBest && (
-                <span className="absolute -top-2 end-1 rounded bg-sign px-1 text-[9.5px] font-semibold uppercase tracking-wide text-white">
+                <span className="absolute -top-2 end-1 rounded bg-sign px-1 text-[10px] font-semibold text-white">
                   {t("departure.best")}
                 </span>
               )}

@@ -11,7 +11,7 @@ import {
   SkeletonRows,
   TextField,
 } from "../../components/kit";
-import { Swatch } from "../../components/ui";
+import { Lane, Swatch } from "../../components/ui";
 import { ApiError } from "../../lib/api";
 import {
   type Driver,
@@ -22,8 +22,10 @@ import {
   type TripStatus,
   fleetApi,
 } from "../../lib/fleet";
-import { dateTime, duration, km, nextHour, RISK, RISK_KEYS, shortPlace, toLocalInput } from "../../lib/format";
+import { levelKey, watchText } from "../../lib/alerts";
+import { ago, dateTime, duration, km, nextHour, RISK, shortPlace, toLocalInput } from "../../lib/format";
 import { Link } from "../../lib/Link";
+import { useSearch } from "../../lib/router";
 import { useSession } from "../../lib/useSession";
 import { FleetLayout } from "./FleetLayout";
 import { useOrgData } from "./useOrgData";
@@ -213,19 +215,29 @@ function RiskCell({ trip }: { trip: Trip }) {
   if (s.status !== "ok" || !s.route) {
     return <Badge tone="red">{s.status === "no_routes" ? t("trips.noRoute") : t("trips.noSafeRoute")}</Badge>;
   }
-  const key = RISK_KEYS[Math.max(0, Math.min(RISK_KEYS.length - 1, s.route.max_level))];
+  const live = trip.status === "planned" || trip.status === "in_progress";
+  // While the trip is live, what matters is the worst still ahead; afterwards, the whole route.
+  const ahead = live && s.watch != null;
+  const level = ahead ? s.watch!.level : s.route.max_level;
+  const key = levelKey(level);
+  const detail = ahead && level > 0 ? watchText(s.watch, t) : "";
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <span className="inline-flex items-center gap-1.5 font-medium">
         <Swatch color={RISK[key].color} />
         {t(`risk.${key}`)}
+        {ahead && <span className="font-normal text-muted">{t("trips.ahead")}</span>}
       </span>
+      {detail && <span className="text-pretty text-[12px] text-ink-2">{detail}</span>}
       <span className="text-[12px] tabular-nums text-muted">
         <bdi>
           {km(s.route.distance_km)} · {duration(s.route.duration_hours)}
         </bdi>
         {!s.route.truck_aware && ` · ${t("trips.carRouting")}`}
       </span>
+      {live && trip.planned_at && (
+        <span className="text-[12px] text-muted">{t("trips.checked", { when: ago(trip.planned_at) })}</span>
+      )}
     </div>
   );
 }
@@ -237,8 +249,9 @@ export function TripsPage() {
   const { can, active } = useSession();
   const orgId = active?.organization.id ?? "";
   const [status, setStatus] = useState<TripStatus | "">("");
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
+  const urlSearch = useSearch();
+  const [q, setQ] = useState(() => new URLSearchParams(urlSearch).get("q") ?? "");
+  const [query, setQuery] = useState(q.trim());
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Trip | "new" | null>(null);
   const [notice, setNotice] = useState<{
@@ -247,6 +260,13 @@ export function TripsPage() {
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const manage = can("trips.manage");
+  const drive = !manage && can("trips.drive");
+
+  // Opening an alert lands here with ?q=, also when this page is already open.
+  useEffect(() => {
+    const fromUrl = new URLSearchParams(urlSearch).get("q");
+    if (fromUrl !== null) setQ(fromUrl);
+  }, [urlSearch]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -308,7 +328,7 @@ export function TripsPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div
-          className="inline-flex flex-wrap gap-0.5 rounded-lg bg-sand p-[3px]"
+          className="inline-flex flex-wrap gap-0.5 rounded-full bg-sand p-[3px]"
           role="radiogroup"
           aria-label={t("common.status")}
         >
@@ -322,7 +342,7 @@ export function TripsPage() {
                 setStatus(s);
                 setPage(1);
               }}
-              className={`rounded-md px-3 py-1.5 text-[13px] font-medium transition ${status === s ? "bg-card text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}
+              className={`rounded-full px-3.5 py-1.5 text-[13px] font-medium transition ${status === s ? "bg-card text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}
             >
               {s ? t(`trips.status.${s}`) : t("common.all")}
             </button>
@@ -335,7 +355,7 @@ export function TripsPage() {
           placeholder={t("trips.search")}
           aria-label={t("trips.search")}
           maxLength={100}
-          className="h-9 min-w-[200px] flex-1 rounded-lg border border-line-2 bg-card px-3 text-[13.5px] focus:border-ink focus:outline-none focus:ring-3 focus:ring-amber/35 sm:max-w-xs"
+          className="h-9 min-w-[200px] flex-1 rounded-full border border-line-2 bg-card px-4 text-[13.5px] transition placeholder:text-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15 sm:max-w-xs"
         />
       </div>
 
@@ -363,13 +383,12 @@ export function TripsPage() {
       {data && data.count > 0 && (
         <ul className="flex flex-col gap-2.5">
           {data.results.map((trip) => (
-            <li key={trip.id} className="rounded-xl border border-line bg-card shadow-card">
+            <li key={trip.id} className="rounded-2xl border border-line bg-card shadow-card">
               <div className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] sm:items-start">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <strong className="font-display text-[16px] font-semibold">
-                      {shortPlace(trip.origin.label)} <span className="inline-block rtl:-scale-x-100">→</span>{" "}
-                      {shortPlace(trip.destination.label)}
+                      <Lane from={shortPlace(trip.origin.label)} to={shortPlace(trip.destination.label)} />
                     </strong>
                     <Badge tone={STATUS_TONE[trip.status]}>{t(`trips.status.${trip.status}`)}</Badge>
                   </div>
@@ -395,7 +414,7 @@ export function TripsPage() {
               <div className="flex flex-wrap items-center justify-end gap-1 border-t border-line px-3 py-2">
                 <Link
                   to={plannerLink(trip, vehicleById.get(trip.vehicle), trip.departure)}
-                  className="inline-flex h-8 items-center rounded-lg border border-line-2 bg-card px-2.5 text-[13px] font-medium hover:border-ink-2"
+                  className="inline-flex h-8 items-center rounded-full border border-line-2 bg-card px-3.5 text-[13px] font-medium transition hover:bg-hover"
                 >
                   {t("trips.openMap")}
                 </Link>
@@ -426,6 +445,24 @@ export function TripsPage() {
                       {t(`trips.to.${next}`)}
                     </Button>
                   ))}
+                {drive && (trip.status === "planned" || trip.status === "in_progress") && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    busy={busyId === trip.id}
+                    onClick={() =>
+                      act(trip, () =>
+                        fleetApi.trips.progress(
+                          orgId,
+                          trip.id,
+                          trip.status === "planned" ? "in_progress" : "completed",
+                        ),
+                      )
+                    }
+                  >
+                    {trip.status === "planned" ? t("trips.to.in_progress") : t("trips.to.completed")}
+                  </Button>
+                )}
                 {manage && trip.status === "planned" && (
                   <Button size="sm" variant="ghost" onClick={() => setEditing(trip)}>
                     {t("common.edit")}

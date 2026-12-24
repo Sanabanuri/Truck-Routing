@@ -15,6 +15,20 @@ from .roles import Role
 LAST_OWNER = "An organization needs at least one owner. Make someone else an owner first."
 
 
+def delete_organization(org: Organization) -> None:
+    """Delete a company and everything in it, as one change.
+
+    Trips go first: a trip PROTECTs its vehicle (a vehicle in use can't be deleted on its
+    own), and Django refuses a protected row even when its protector is in the same
+    cascade. Alerts, notifications and deliveries cascade from the trips.
+    """
+    from fleet.models import Trip  # fleet builds on orgs; import late to keep the layering
+
+    with transaction.atomic():
+        Trip.objects.filter(organization=org).delete()
+        org.delete()
+
+
 def create_organization(user, *, name: str, region: str) -> Membership:
     with transaction.atomic():
         owned = Membership.objects.filter(user=user, role=Role.OWNER).count()

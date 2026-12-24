@@ -108,7 +108,7 @@ export function InvitePage() {
                 <div className="flex flex-wrap gap-2">
                   <Link
                     to="/signup?next=%2Finvite"
-                    className="inline-flex h-10 items-center rounded-lg bg-ink px-4 font-semibold text-on-ink hover:opacity-90"
+                    className="inline-flex h-9 items-center rounded-full bg-accent px-4 text-[14px] font-medium text-white transition hover:bg-accent-hover"
                   >
                     {t("auth.createAccount")}
                   </Link>

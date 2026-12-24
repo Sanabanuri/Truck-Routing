@@ -19,6 +19,8 @@ const VehiclesPage = lazy(() => import("./pages/fleet/VehiclesPage").then((m) =>
 const DriversPage = lazy(() => import("./pages/fleet/DriversPage").then((m) => ({ default: m.DriversPage })));
 const RoutesPage = lazy(() => import("./pages/fleet/RoutesPage").then((m) => ({ default: m.RoutesPage })));
 const MembersPage = lazy(() => import("./pages/fleet/MembersPage").then((m) => ({ default: m.MembersPage })));
+const AlertsPage = lazy(() => import("./pages/fleet/AlertsPage").then((m) => ({ default: m.AlertsPage })));
+const DriverPage = lazy(() => import("./pages/DriverPage").then((m) => ({ default: m.DriverPage })));
 const SettingsPage = lazy(() => import("./pages/fleet/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage").then((m) => ({ default: m.NotFoundPage })));
 
@@ -38,6 +40,8 @@ const PAGES: Record<string, () => ReactNode> = {
   "/fleet/routes": () => <RoutesPage />,
   "/fleet/members": () => <MembersPage />,
   "/fleet/settings": () => <SettingsPage />,
+  "/fleet/alerts": () => <AlertsPage />,
+  "/driver": () => <DriverPage />,
 };
 
 function Redirect({ to }: { to: string }) {

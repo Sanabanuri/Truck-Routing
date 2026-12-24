@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Lane } from "./ui";
 
 // The plan is one request, so steps advance on a timer that roughly matches
 // where the backend spends its time. The last step waits for the real answer.
@@ -105,7 +106,7 @@ export function PlanningLoader({ from, to }: Props) {
           <p className="font-display text-[17px] font-semibold leading-tight">{t("loader.title")}</p>
           {from && to && (
             <p className="mt-0.5 truncate text-[12.5px] text-muted">
-              {from} <span className="inline-block rtl:-scale-x-100">→</span> {to}
+              <Lane from={from} to={to} />
             </p>
           )}
 

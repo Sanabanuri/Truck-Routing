@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     "allauth.mfa",
     "orgs",
     "fleet",
+    "alerts",
     "routing",
 ]
 
@@ -98,6 +99,11 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_TIME_LIMIT = 300
 CELERY_TASK_SOFT_TIME_LIMIT = 240
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# Run by `celery -A config beat`. The minute is off the hour so the job doesn't
+# land with everyone else's on the shared free weather and routing services.
+CELERY_BEAT_SCHEDULE = {
+    "recheck-trips": {"task": "alerts.recheck_due_trips", "schedule": 60 * 60.0},
+}
 
 REST_FRAMEWORK = {
     # Browser sessions from allauth. DRF enforces CSRF for every signed-in request.
@@ -242,6 +248,15 @@ OPEN_METEO_API_KEY = env_str("OPEN_METEO_API_KEY")
 # engine then scores dust as unknown (Low) instead of failing.
 OPEN_METEO_AIR_URL = env_str("OPEN_METEO_AIR_URL", "https://air-quality-api.open-meteo.com/v1/air-quality")
 PHOTON_URL = env_str("PHOTON_URL", "https://photon.komoot.io/api/")
+# --- WhatsApp alerts to drivers (Meta WhatsApp Cloud API) -------------------
+# "" = off, "console" = log a masked line (development), "meta" = send.
+WHATSAPP_PROVIDER = env_str("WHATSAPP_PROVIDER")
+WHATSAPP_API_VERSION = env_str("WHATSAPP_API_VERSION", "v21.0")
+WHATSAPP_PHONE_NUMBER_ID = env_str("WHATSAPP_PHONE_NUMBER_ID")
+WHATSAPP_ACCESS_TOKEN = env_str("WHATSAPP_ACCESS_TOKEN")
+WHATSAPP_TEMPLATE_RISK = env_str("WHATSAPP_TEMPLATE_RISK", "lanecast_risk_alert")
+WHATSAPP_TEMPLATE_EASED = env_str("WHATSAPP_TEMPLATE_EASED", "lanecast_risk_eased")
+
 HTTP_USER_AGENT = env_str("HTTP_USER_AGENT", "lanecast/0.1 (weather-aware truck routing)")
 
 # --- Observability ----------------------------------------------------------

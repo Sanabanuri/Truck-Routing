@@ -60,11 +60,25 @@ class DriverSerializer(serializers.ModelSerializer):
     phone = serializers.CharField(max_length=24, allow_blank=True, required=False)
     membership = OrgRelatedField(queryset=Membership.objects.select_related("user"), allow_null=True, required=False)
     member_email = serializers.SerializerMethodField()
+    # Write true when the driver agreed to WhatsApp messages; the time is recorded on the server.
+    whatsapp_opt_in = serializers.BooleanField(required=False, write_only=True)
 
     class Meta:
         model = Driver
-        fields = ["id", "name", "phone", "membership", "member_email", "is_active", "created_at", "updated_at"]
-        read_only_fields = ["id", "member_email", "created_at", "updated_at"]
+        fields = [
+            "id",
+            "name",
+            "phone",
+            "language",
+            "whatsapp_opt_in",
+            "whatsapp_opt_in_at",
+            "membership",
+            "member_email",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "member_email", "whatsapp_opt_in_at", "created_at", "updated_at"]
 
     def get_member_email(self, d: Driver) -> str | None:
         return d.membership.user.email if d.membership_id else None
@@ -80,6 +94,21 @@ class DriverSerializer(serializers.ModelSerializer):
         if value:
             phone_validator(value)
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        opt_in = attrs.pop("whatsapp_opt_in", None)
+        phone = attrs.get("phone", self.instance.phone if self.instance else "")
+        if opt_in and not phone:
+            raise serializers.ValidationError({"whatsapp_opt_in": "Add the driver's phone number first."})
+        if opt_in is False or not phone:
+            attrs["whatsapp_opt_in_at"] = None
+        elif opt_in and not (self.instance and self.instance.whatsapp_opt_in_at):
+            attrs["whatsapp_opt_in_at"] = timezone.now()
+        # A new number needs its own consent.
+        if self.instance and "phone" in attrs and attrs["phone"] != self.instance.phone and not opt_in:
+            attrs["whatsapp_opt_in_at"] = None
+        return attrs
 
     def validate_membership(self, value: Membership | None) -> Membership | None:
         if value is None:
