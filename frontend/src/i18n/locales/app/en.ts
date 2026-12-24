@@ -424,6 +424,26 @@ export const enApp = {
     approvedNotice: "Trip approved. The driver can start it.",
     rejectedNotice: "Trip not approved. Dispatch can change the time or route and plan it again.",
   },
+  confidence: {
+    route: {
+      high: "Forecast: confident",
+      medium: "Forecast: less certain",
+      low: "Forecast: uncertain",
+    },
+    hint: "Two weather models compared along the route. Where they disagree, or the trip is days away, check again closer to departure.",
+    unsure: "models disagree",
+  },
+  advisory: {
+    planner: "Advisory only. Risk comes from weather forecasts, which can be wrong. The driver and the company decide whether it is safe to drive, and must follow road closures, police and official warnings.",
+    driver: "Advice, not an order: if the road looks unsafe, stop somewhere safe and call your dispatcher, whatever this app says.",
+  },
+  borders: {
+    title: "Border",
+    wait: "expected wait about {{wait}}",
+    waitBusy: "busy hours: expected wait about {{wait}}",
+    arrive: "you'd arrive {{when}}",
+    included: "Border waits are estimates and already included in the arrival time.",
+  },
   timeWindows: {
     title: "Truck ban",
     hoursDaily: "Trucks kept out {{hours}} daily",
@@ -671,6 +691,28 @@ export const enApp = {
     contents: "Topics",
     nothing: "Nothing matches. Try another word.",
     more: "Still stuck? Ask your company's owner, or write to the support address on your invoice.",
+  },
+  stops: {
+    title: "Along the way",
+    source: "OpenStreetMap",
+    loading: "Finding fuel stations and rest areas…",
+    failed: "Couldn't load stops along this route.",
+    retry: "Try again",
+    count: {
+      fuel: "Fuel stations: {{count}}",
+      rest_area: "Rest areas: {{count}}",
+      weighbridge: "Weighbridges: {{count}}",
+    },
+    longestGap: "Longest stretch without fuel: {{km}}",
+    partial: "Busy road: not every station could be listed, so check fuel stops before you leave.",
+    show: "Show rest areas and weighbridges ({{count}})",
+    hide: "Hide list",
+    atKm: "at {{km}}",
+    kind: {
+      fuel: "Fuel station",
+      rest_area: "Rest area",
+      weighbridge: "Weighbridge",
+    },
   },
   push: {
     title: "Notifications on this device",

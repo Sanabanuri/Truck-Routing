@@ -49,6 +49,10 @@ export function reason(cp: Checkpoint): string {
   if (r.level === 0) return weatherSummary(w);
   return r.drivers
     .map((d) => {
+      // Fog read from humidity: the model's own visibility can stay at its clear-sky ceiling.
+      if (d === "visibility" && (w.visibility_m == null || w.visibility_m >= 1000) && !(w.code === 45 || w.code === 48)) {
+        return i18n.t("reasons.fog");
+      }
       const v = VALUE[d](w);
       const text = v == null ? i18n.t(`factors.${d}`) : `${i18n.t(`factors.${d}`)} ${reading(d, v)}`;
       return d === "wind" && r.load_adjusted ? `${text} ${i18n.t("reasons.lightVehicle")}` : text;

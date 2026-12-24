@@ -66,7 +66,12 @@ export const CheckpointList = memo(function CheckpointList({ route, activeIndex,
                   </span>
                 </div>
                 <div className="flex justify-between gap-2 text-xs text-muted">
-                  <span className="truncate">{reason(cp)}</span>
+                  <span className="truncate">
+                    {reason(cp)}
+                    {cp.confidence === "low" && (
+                      <span className="text-alert-ink"> · {t("confidence.unsure")}</span>
+                    )}
+                  </span>
                   {w && (
                     <span className="whitespace-nowrap text-ink-2 tabular-nums" dir="ltr">
                       {num(w.wind_kmh)}

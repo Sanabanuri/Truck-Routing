@@ -11,6 +11,8 @@ Not checked yet: {{ unchecked }} trip(s). Plan them to see their weather.
 See everything on the overview:
 {{ link }}
 
+Advisory only: risk comes from weather forecasts, which can be wrong. The driver and the company decide whether it is safe to drive.
+
 You get this each morning because you are on the {{ organization }} fleet team. Turn it off under Fleet → Settings → Your alerts.
 
 — Lanecast

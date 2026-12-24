@@ -437,6 +437,18 @@ export interface RouteClosure {
 }
 
 /** A city truck ban the route runs into: when the truck gets inside while it is in force. */
+export interface RouteBorder {
+  id: string;
+  name: string;
+  km: number;
+  at: string;
+  tz: string;
+  wait_min: number;
+  busy: boolean;
+  usual_min: number;
+  note: string;
+}
+
 export interface RouteTimeWindow {
   id: string;
   name: string;

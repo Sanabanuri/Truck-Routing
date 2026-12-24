@@ -10,7 +10,8 @@ import { LEVEL_COLORS, RISK, UNKNOWN_COLOR, duration, esc, km, num, routeName, w
 import { reading, reason, visibility } from "../lib/risk";
 import { pointAlong, truckAt } from "../lib/track";
 import { api } from "../lib/api";
-import type { Checkpoint, Heatmap, MapClosure, Plan } from "../types";
+import type { Checkpoint, Heatmap, MapClosure, Plan, RouteStop } from "../types";
+import { STOP_COLORS } from "../lib/stops";
 
 // Arabic and Urdu place names need shaping and bidi reordering, which
 // MapLibre leaves to this plugin. It is bundled (no CDN) and fetched lazily,
@@ -28,6 +29,7 @@ const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: 
 interface Props {
   plan: Plan | null;
   selectedId: string | null;
+  pois: RouteStop[] | null; // fuel, rest areas and weighbridges along the selected route
   hoveredRouteId: string | null;
   heatmap: Heatmap | null;
   showHeatmap: boolean;
@@ -129,7 +131,8 @@ function makeEl(className: string, html = ""): HTMLDivElement {
 }
 
 export function MapView(props: Props) {
-  const { plan, selectedId, hoveredRouteId, heatmap, showHeatmap, hour, activeCheckpoint, focus, bottomInset, theme } = props;
+  const { plan, selectedId, pois, hoveredRouteId, heatmap, showHeatmap, hour, activeCheckpoint, focus, bottomInset, theme } =
+    props;
   const lang = useTranslation().i18n.resolvedLanguage; // route tags are text: redraw them in the new language
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -168,6 +171,7 @@ export function MapView(props: Props) {
       map.addSource("checkpoints", { type: "geojson", data: EMPTY });
       map.addSource("stops", { type: "geojson", data: EMPTY });
       map.addSource("closures", { type: "geojson", data: EMPTY });
+      map.addSource("pois", { type: "geojson", data: EMPTY });
 
       // Heat sits under the labels so place names stay readable.
       const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
@@ -262,6 +266,32 @@ export function MapView(props: Props) {
           "circle-stroke-color": ["case", ["==", ["get", "closed"], 1], "#c9302c", "#f0a020"],
         },
       });
+      // Places along the selected route: fuel only once zoomed in (busy roads have one every few hundred metres).
+      const poiColor: ExpressionSpecification = [
+        "match",
+        ["get", "kind"],
+        "fuel",
+        STOP_COLORS.fuel,
+        "rest_area",
+        STOP_COLORS.rest_area,
+        STOP_COLORS.weighbridge,
+      ];
+      const poiPaint = { "circle-color": poiColor, "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5 };
+      map.addLayer({
+        id: "pois-fuel",
+        type: "circle",
+        source: "pois",
+        minzoom: 8,
+        filter: ["==", ["get", "kind"], "fuel"],
+        paint: { ...poiPaint, "circle-radius": 3.5 },
+      });
+      map.addLayer({
+        id: "pois",
+        type: "circle",
+        source: "pois",
+        filter: ["!=", ["get", "kind"], "fuel"],
+        paint: { ...poiPaint, "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 3.5, 10, 5.5] },
+      });
       map.addLayer({
         id: "stops",
         type: "circle",
@@ -320,6 +350,20 @@ export function MapView(props: Props) {
           .addTo(map);
       });
       map.on("mouseleave", "closures", () => popup.remove());
+      for (const layer of ["pois", "pois-fuel"]) {
+        map.on("mouseenter", layer, (e) => {
+          const f = e.features?.[0];
+          if (!f) return;
+          const { title, detail } = f.properties as { title: string; detail: string };
+          popup
+            .setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number])
+            .setHTML(
+              `<div class="text-[12.5px] leading-snug" dir="${i18n.dir()}"><strong class="font-semibold">${esc(title)}</strong><div>${esc(detail)}</div></div>`,
+            )
+            .addTo(map);
+        });
+        map.on("mouseleave", layer, () => popup.remove());
+      }
       map.on("click", "route-alt", (e) => {
         const id = e.features?.[0]?.properties.id;
         if (id) cb.current.onSelectRoute(id);
@@ -353,6 +397,26 @@ export function MapView(props: Props) {
       })),
     });
   }, [closures, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    (map.getSource("pois") as GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: (pois ?? []).map((s) => {
+        const kind = i18n.t(`stops.kind.${s.kind}`);
+        return {
+          type: "Feature",
+          properties: {
+            kind: s.kind,
+            title: s.name || kind,
+            detail: [s.name ? kind : "", i18n.t("stops.atKm", { km: km(s.km) })].filter(Boolean).join(" · "),
+          },
+          geometry: { type: "Point", coordinates: [s.lon, s.lat] },
+        };
+      }),
+    });
+  }, [pois, ready, lang]);
 
   // Theme switch: swap the basemap; "style.load" then rebuilds our layers.
   const appliedTheme = useRef(theme);

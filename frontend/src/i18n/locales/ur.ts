@@ -135,6 +135,7 @@ export const ur: Messages = {
   reasons: {
     beyond: "پیشگوئی کی حد سے باہر",
     lightVehicle: "(ہلکی گاڑی)",
+    fog: "دھند کا امکان (ہوا میں نمی تقریباً پوری، ہوا ہلکی)",
   },
   checkpoints: {
     heading: "{{name}} کے چیک پوائنٹس",

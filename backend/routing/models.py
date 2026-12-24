@@ -16,6 +16,7 @@ from django.dispatch import receiver
 from django.utils import timezone
 
 from . import calibration, regions
+from .borders import Crossing
 from .closures import MAX_RADIUS_KM, Closure
 from .time_windows import ALL_DAYS, TimeWindow
 
@@ -147,6 +148,72 @@ class TruckTimeWindow(models.Model):
             end=self.ends,
             days=self.days,
             min_weight_t=self.min_weight_t,
+            note=self.note,
+        )
+
+
+class BorderCrossing(models.Model):
+    """A border crossing and the wait trucks can expect there. Entered by staff, with the source of the estimate."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120, help_text='e.g. "Torkham (PK–AF)".')
+    lat = models.FloatField(validators=[MinValueValidator(-90), MaxValueValidator(90)])
+    lon = models.FloatField(validators=[MinValueValidator(-180), MaxValueValidator(180)])
+    radius_km = models.FloatField(
+        default=3.0,
+        validators=[MinValueValidator(0.5), MaxValueValidator(20)],
+        help_text="Routes passing within this distance of the point cross here.",
+    )
+    timezone = models.CharField(max_length=40, default="Asia/Karachi", validators=[_valid_tz])
+    usual_wait_min = models.PositiveIntegerField(
+        validators=[MaxValueValidator(4320)], help_text="Typical wait for a truck, in minutes."
+    )
+    busy_wait_min = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MaxValueValidator(4320)], help_text="Wait in the busy hours, in minutes."
+    )
+    busy_starts = models.TimeField(null=True, blank=True, help_text="Local time the busy hours start.")
+    busy_ends = models.TimeField(null=True, blank=True, help_text="Local time they end; earlier = past midnight.")
+    busy_days = models.CharField(
+        max_length=7,
+        default=ALL_DAYS,
+        validators=[RegexValidator(r"^[01]{7}$", "Seven 0s and 1s, Monday first.")],
+        help_text="Days the busy hours start on: seven 0s and 1s, Monday first.",
+    )
+    note = models.CharField(max_length=300, blank=True, help_text="Shown to fleets, e.g. documents or opening hours.")
+    source = models.CharField(
+        max_length=200, help_text="Where the estimate comes from (customs notice, pilot fleets), with its date."
+    )
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def clean(self) -> None:
+        busy = (self.busy_wait_min, self.busy_starts, self.busy_ends)
+        if any(v is not None for v in busy) and any(v is None for v in busy):
+            raise ValidationError("Fill all of the busy wait, start and end, or none of them.")
+        if self.busy_starts is not None and self.busy_starts == self.busy_ends:
+            raise ValidationError({"busy_ends": "The end must differ from the start."})
+        if self.busy_days == "0000000":
+            raise ValidationError({"busy_days": "Pick at least one day."})
+
+    def as_crossing(self) -> Crossing:
+        return Crossing(
+            id=str(self.id),
+            name=self.name,
+            lon=self.lon,
+            lat=self.lat,
+            radius_km=self.radius_km,
+            tz=self.timezone,
+            usual_min=self.usual_wait_min,
+            busy_min=self.busy_wait_min,
+            busy_start=self.busy_starts,
+            busy_end=self.busy_ends,
+            busy_days=self.busy_days,
             note=self.note,
         )
 

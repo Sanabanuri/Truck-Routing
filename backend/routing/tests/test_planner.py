@@ -17,7 +17,7 @@ FORECAST_START = DEPART - timedelta(hours=6)  # departure is index 6
 def forecast(windy_from_lon=None, wind=80.0, tz="Asia/Karachi", **series):
     """Calm everywhere, or `wind` km/h east of a longitude."""
 
-    def get_hourly(cells):
+    def get_hourly(cells, max_age_s=None):
         out = {}
         for lat, lon in cells:
             w = wind if windy_from_lon is not None and lon >= windy_from_lon else 10.0
@@ -81,7 +81,7 @@ class CheckpointTests(SimpleTestCase):
         self.assertEqual((route["origin_tz"], route["destination_tz"]), ("Asia/Dubai", "Asia/Dubai"))
 
     def test_missing_forecast_falls_back_to_region_time_zone(self):
-        res = run([straight_route(50, 80)], lambda cells: {}, interval=25)
+        res = run([straight_route(50, 80)], lambda cells, max_age_s=None: {}, interval=25)
         route = res["routes"][0]
         self.assertEqual(route["checkpoints"][0]["tz"], "Asia/Karachi")
         self.assertEqual(route["summary"]["unknown_km"], 50)
@@ -116,7 +116,7 @@ class ScoringTests(SimpleTestCase):
         calm_slow = straight_route(100, 60, lat=34.0)
         base = forecast(windy_from_lon=70.3)
 
-        def by_lat(cells):
+        def by_lat(cells, max_age_s=None):
             data = base(cells)
             for (lat, _), h in data.items():
                 if lat >= 33:
@@ -146,7 +146,7 @@ class DepartureTests(SimpleTestCase):
         storm = [80.0 if 6 <= i < 14 else 10.0 for i in range(200)]
         res = run(
             [straight_route(100, 80)],
-            lambda cells: {c: hourly(FORECAST_START, wind_kmh=storm, gust_kmh=storm) for c in cells},
+            lambda cells, max_age_s=None: {c: hourly(FORECAST_START, wind_kmh=storm, gust_kmh=storm) for c in cells},
             interval=25,
         )
         options = {o["offset_hours"]: o for o in res["departure_options"]}
@@ -166,6 +166,6 @@ class DepartureTests(SimpleTestCase):
         self.assertFalse(res["best_departure"]["improves_on_now"])
 
     def test_no_best_departure_without_forecasts(self):
-        res = run([straight_route(100, 80)], lambda cells: {}, interval=25)
+        res = run([straight_route(100, 80)], lambda cells, max_age_s=None: {}, interval=25)
         self.assertIsNone(res["best_departure"])
         self.assertFalse(res["departure_options"][0]["complete"])

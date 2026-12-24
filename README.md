@@ -15,7 +15,7 @@ Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It
 6. The routes are ranked: no No Travel kilometres, then fewest Severe km, then fewest High km, then lowest average risk, then shortest time. The app says why the top route won and why each other route lost.
 7. The same routes are re-scored for departures over the next 48 h, and the app suggests the safest time to leave.
 8. The map shows the routes, every checkpoint (weather on hover), rest stops, a tag per route and a weather heatmap over the corridor. A 0–48 h slider drives the heatmap and moves a truck marker along the route.
-9. Saved trips are **watched**: every hour the trips leaving within 48 h, and those on the road, are re-planned on the latest forecast. When the risk on the road ahead changes, the team gets an alert in the app, by email and as a browser notification on the devices where they turned them on, and the driver on WhatsApp and their phone ([ADR-0004](docs/adr/0004-trip-monitoring-and-alerts.md), [ADR-0007](docs/adr/0007-push-calibration-staging.md)).
+9. Saved trips are **watched**: trips on the road or leaving within 12 h are re-planned every 10 minutes on fresh weather, so a change reaches people within 15 minutes; trips leaving in 12–48 h are re-planned hourly ([ADR-0009](docs/adr/0009-plan-completion.md)). When the risk on the road ahead changes, the team gets an alert in the app, by email and as a browser notification on the devices where they turned them on, and the driver on WhatsApp and their phone ([ADR-0004](docs/adr/0004-trip-monitoring-and-alerts.md), [ADR-0007](docs/adr/0007-push-calibration-staging.md)).
 10. Drivers have their own screen (`/driver`, installable on a phone): their trips, the risk ahead in plain words, and big Start / Arrived buttons. It still shows the last trip list without signal.
 11. Operations ([ADR-0005](docs/adr/0005-operations.md)):
     - **Overview**: today's counts, the risk ahead across the fleet, and a map with one dot per active trip, placed where its worst weather is, plus road closures.
@@ -36,6 +36,12 @@ Lanecast is a React and Django app for truck fleets in Pakistan and the Gulf. It
     - **PDF report**: the report period as a printable A4 PDF next to the CSV (Latin script; other names print as "?").
     - **API and webhooks** (Business plan): owners make read or write API keys and webhooks under Settings. See [API and webhooks](#api-and-webhooks).
     - **Help** (`/help`): short answers in English, Urdu and Arabic, with search.
+14. Along the road and how sure ([ADR-0009](docs/adr/0009-plan-completion.md)):
+    - **Stops along the way**: fuel stations, rest areas and weighbridges on the chosen route, from OpenStreetMap (Overpass), on the map and in an "Along the way" card with the longest stretch without fuel.
+    - **Border crossings**: staff enter each crossing's usual and busy-hours wait, with a source. A route that crosses one gets the wait for the hour the truck arrives added to every time after it.
+    - **Forecast confidence**: each checkpoint is scored with a second, independent weather model too (`OPEN_METEO_SECOND_MODEL`, default GFS). Where the two disagree, or the hour is days away, the route card says the forecast is less certain and the checkpoint says the models disagree.
+    - **Fog from humidity**: air within 1 °C of its dew point, light wind and no rain counts as at least Moderate fog risk. The replay of the 24 Dec 2024 M-2 closure showed the model's own visibility at its 24 km ceiling that night.
+    - **Advisory only**: the planner, driver screen, emails and PDF say that the driver and company decide, and that official closures and warnings come first.
 
 ## Risk profiles (`backend/routing/regions.py`, `backend/routing/risk.py`)
 
@@ -159,9 +165,10 @@ from a free tier to a self-hosted or commercial one is a settings change. See
 | Need | Default | Notes |
 |---|---|---|
 | Routing | **Valhalla**, self-hosted (`VALHALLA_URL`), then the public **OSRM** server | Valhalla's `truck` costing respects weight, height, axle and hazmat limits ([docs/valhalla.md](docs/valhalla.md)). OSRM is a car profile, used when Valhalla is off or fails. Providers often return only 1–2 alternatives; to offer three, the app routes through a point pushed left or right of the straight line and keeps it only if it is a real alternative: under 80% shared road and under 1.6× the fastest time. These extra lookups stop after 12 s. |
-| Weather | Open-Meteo forecast + air quality | Hourly wind, gusts, rain, showers, snowfall, temperature, visibility and weather code, plus CAMS surface dust (best effort: an outage leaves dust empty, never fails the plan). Points snap to a 0.1° cell (~11 km). Up to 100 locations per request, each cell cached for 30 min. **The public endpoint is for non-commercial use only**: set `OPEN_METEO_URL` and `OPEN_METEO_API_KEY` before a paid launch. |
+| Weather | Open-Meteo forecast + air quality | Hourly wind, gusts, rain, showers, snowfall, temperature, dew point, visibility and weather code from the best model plus a second one for confidence, and CAMS surface dust (best effort: an outage leaves dust empty, never fails the plan). Points snap to a 0.1° cell (~11 km). Up to 100 locations per request, each cell cached for 30 min (monitoring re-checks refuse copies older than 4 min). **The public endpoint is for non-commercial use only**: set `OPEN_METEO_URL` and `OPEN_METEO_API_KEY` before a paid launch. |
 | Places | Photon (OpenStreetMap) | Search-as-you-type through the backend. Self-host for production (`PHOTON_URL`). |
 | Map tiles | OpenFreeMap | Vector tiles, no key. Arabic and Urdu labels are shaped by the bundled MapLibre RTL text plugin, loaded only when needed. |
+| Stops | OpenStreetMap via Overpass (`OVERPASS_URL`) | Fuel, rest areas and weighbridges within 1.5 km of the route, cached 7 days per corridor. The server sends at most 20 uncached queries a minute in all, and an answer cut short by Overpass is never cached; a capped list says so instead of showing a fuel gap. The public server is shared and sometimes busy: the card offers a retry. Self-host or use a commercial Overpass for production. |
 | Driver messages | WhatsApp Cloud API (Meta) | Off unless `WHATSAPP_PROVIDER=meta`; development logs a masked line instead. Paid per message. Setup and template wording: [docs/whatsapp.md](docs/whatsapp.md). |
 
 ## Run locally
@@ -245,11 +252,19 @@ cd backend
 .venv/bin/pip-audit -r requirements.txt         # known vulnerabilities in the backend's dependencies
 
 cd frontend
-npm run lint && npm run build                   # build runs the TypeScript compiler first
+npm run lint && npm test && npm run build       # component tests (Vitest); build runs the TypeScript compiler first
+npm run e2e                                     # end-to-end flows (Playwright) against Django + Vite with stub providers
 ```
 
+**Historical replay.** `routing/tests/test_replay.py` scores ten documented events (M-2 fog and smog,
+the 2024 Sindh heatwave, the UAE floods of April 2024, a UAE fog red alert, a Riyadh dust storm,
+Jeddah's January 2025 floods, and two calm control days) with the forecasts archived for those days.
+All eight hazards are caught and both controls stay Low. Re-record with
+`.venv/bin/python -m routing.tests.replay.record` (network).
+
 GitHub Actions runs the same checks on every pull request, plus tests on PostgreSQL + PostGIS,
-`check --deploy` against production settings, `pip-audit`, `npm audit` and a Docker image smoke test.
+`check --deploy` against production settings, `pip-audit`, `npm audit`, the Playwright flows and a
+Docker image smoke test. `alerts/tests/test_latency.py` checks the 15-minute alert gate end to end.
 
 **Load test.** It measures this app under many plans at once without loading the free public services.
 Start a server with the stub providers, then send the plans:
@@ -339,13 +354,21 @@ Failures are retried with backoff for about an hour; after 15 failures in a row 
   data. Region detection uses coarse country outlines; towns right on a border may get the
   neighbouring profile (choose it in the form).
 - **Accounts.** The sign-in email can't be changed yet, and there is no social or SSO login.
-- **Monitoring needs a scheduler.** The hourly re-check runs from Celery beat (the `beat` service in
-  Docker). Where there is none, such as Render's free plan, schedule `python manage.py recheck_trips`
-  as a cron job; without either, trips are re-checked only when someone presses Re-check.
+- **Monitoring needs a scheduler.** The re-check runs from Celery beat every 5 minutes (the `beat` service
+  in Docker). Where there is none, such as Render's free plan, schedule `python manage.py recheck_trips`
+  every 5 minutes; without either, trips are re-checked only when someone presses Re-check. One worker
+  re-checks up to 30 trips a minute (`rate_limit`), so about 300 trips near departure keep the 15-minute
+  gate; beyond that, add workers and a paid weather tier. Each re-check near departure fetches every
+  cell of the trip again (two models), so on Open-Meteo's free tier (10,000 calls a day) a handful of
+  long trips on the road can use the day's quota in hours. Use an API key (`OPEN_METEO_API_KEY`) or a
+  self-hosted Open-Meteo before watching a real fleet.
+- **Fog and smog.** The fog rule reads humidity, so it can't see fog the forecast grid misses (narrow
+  valleys) and may flag mist that never thickens. Smog is scored only through the model's visibility.
 - **Alerts.** Alert and digest emails are in English only (WhatsApp and browser notifications follow
   the reader's language).
-- **Operations.** Not built yet: fuel stations and rest areas from OSM, border wait times, and notifying
-  the safety officer when a trip starts waiting (they see it on the overview).
+- **Operations.** The safety officer isn't notified when a trip starts waiting for approval (they see it
+  on the overview). Border waits ship empty, like truck bans: staff enter each crossing with its source.
+  Stops depend on OpenStreetMap's coverage, which is thin on some Pakistani highways.
 - **Truck bans ship empty.** No city rules are bundled: staff enter each from an official notice, with
   its source. The PDF report prints Latin script only.
 - **Billing.** No card gateway is integrated yet. Safepay, PayFast, JazzCash or Easypaisa, and Tap

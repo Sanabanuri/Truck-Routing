@@ -297,6 +297,7 @@ export function DriverPage() {
               ))}
             </ul>
           )}
+          <p className="px-1 text-[13px] leading-relaxed text-muted">{t("advisory.driver")}</p>
         </div>
       </main>
     </div>

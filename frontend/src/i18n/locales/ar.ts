@@ -135,6 +135,7 @@ export const ar: Messages = {
   reasons: {
     beyond: "خارج نطاق التوقعات",
     lightVehicle: "(مركبة خفيفة)",
+    fog: "ضباب محتمل (هواء قريب من التشبع ورياح خفيفة)",
   },
   checkpoints: {
     heading: "نقاط فحص {{name}}",

@@ -111,7 +111,8 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # Run by `celery -A config beat`. The minute is off the hour so the job doesn't
 # land with everyone else's on the shared free weather and routing services.
 CELERY_BEAT_SCHEDULE = {
-    "recheck-trips": {"task": "alerts.recheck_due_trips", "schedule": 60 * 60.0},
+    # Every 5 minutes; each trip is re-checked only when due (alerts.services.due_trips).
+    "recheck-trips": {"task": "alerts.recheck_due_trips", "schedule": 5 * 60.0},
     "purge-old-data": {"task": "billing.purge_old_data", "schedule": 24 * 60 * 60.0},
     # Hourly: each company gets its digest in the hour DIGEST_HOUR starts in its own time zone.
     "morning-digests": {"task": "alerts.send_digests", "schedule": 60 * 60.0},
@@ -139,6 +140,7 @@ REST_FRAMEWORK = {
         "user": env_str("THROTTLE_USER", "600/min"),
         "plan": env_str("THROTTLE_PLAN", "20/min"),
         "geocode": env_str("THROTTLE_GEOCODE", "90/min"),
+        "stops": env_str("THROTTLE_STOPS", "12/min"),  # each new route is one Overpass query
         "invite": env_str("THROTTLE_INVITE", "30/hour"),
         "checkout": env_str("THROTTLE_CHECKOUT", "20/hour"),
         "webhook": env_str("THROTTLE_WEBHOOK", "120/min"),
@@ -293,10 +295,17 @@ OSRM_BASE_URL = env_str("OSRM_BASE_URL", "https://router.project-osrm.org")
 # the commercial endpoint (with OPEN_METEO_API_KEY) or a self-hosted instance before a paid launch.
 OPEN_METEO_URL = env_str("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
 OPEN_METEO_API_KEY = env_str("OPEN_METEO_API_KEY")
+# A second weather model fetched in the same request, to show how sure the forecast is.
+# Empty turns the comparison off (no confidence shown).
+OPEN_METEO_SECOND_MODEL = env_str("OPEN_METEO_SECOND_MODEL", "gfs_seamless")
 # Dust forecast (CAMS) for the dust-storm factor. Empty disables it; the
 # engine then scores dust as unknown (Low) instead of failing.
 OPEN_METEO_AIR_URL = env_str("OPEN_METEO_AIR_URL", "https://air-quality-api.open-meteo.com/v1/air-quality")
 PHOTON_URL = env_str("PHOTON_URL", "https://photon.komoot.io/api/")
+# Fuel stations, rest areas and weighbridges from OpenStreetMap. The public Overpass server is
+# fair-use; self-host it for production traffic.
+STOPS_PROVIDER = env_str("STOPS_PROVIDER", "overpass")
+OVERPASS_URL = env_str("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 # --- WhatsApp alerts to drivers (Meta WhatsApp Cloud API) -------------------
 # "" = off, "console" = log a masked line (development), "meta" = send.
 WHATSAPP_PROVIDER = env_str("WHATSAPP_PROVIDER")

@@ -9,9 +9,9 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from . import calibration, closures, heatmap, planner, regions, time_windows
+from . import borders, calibration, closures, heatmap, planner, regions, stops, time_windows
 from .providers import ProviderError, geocode, registry
-from .serializers import HeatmapSerializer, LocationQuerySerializer, PlanSerializer
+from .serializers import HeatmapSerializer, LocationQuerySerializer, PlanSerializer, StopsSerializer
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +24,10 @@ class PlanThrottle(UserRateThrottle):
 
 class GeocodeThrottle(UserRateThrottle):
     scope = "geocode"  # proxies a shared public geocoder; typing fires several per second
+
+
+class StopsThrottle(UserRateThrottle):
+    scope = "stops"  # proxies the shared Overpass server
 
 
 def _region(code: str | None, origin: tuple[float, float]) -> regions.RiskProfile:
@@ -121,6 +125,7 @@ def plan_view(request):
         rest_stops=d["rest_stops"],
         closures=closures.for_trip(origin, (d["destination"]["lon"], d["destination"]["lat"]), d["departure"]),
         time_windows=time_windows.for_trip(origin, (d["destination"]["lon"], d["destination"]["lat"])),
+        borders=borders.for_trip(origin, (d["destination"]["lon"], d["destination"]["lat"])),
     )
     try:
         return Response(planner.plan(req))
@@ -165,3 +170,18 @@ def closures_view(request):
             ]
         }
     )
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([StopsThrottle])
+def stops_view(request):
+    """Fuel stations, rest areas and weighbridges along one route line ([[lon, lat], ...])."""
+    s = StopsSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    try:
+        return Response(stops.along(s.validated_data["line"]))
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=400)
+    except ProviderError as exc:
+        return provider_error_response(exc)

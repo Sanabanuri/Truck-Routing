@@ -12,9 +12,9 @@ from .registry import weather_provider
 __all__ = ["CELL_DEG", "WEATHER_CODES", "Cell", "Hourly", "cell_of", "get_hourly"]
 
 
-def get_hourly(cells: list[Cell]) -> dict[Cell, Hourly]:
-    """Forecast for every cell, from the configured provider."""
-    return weather_provider().get_hourly(cells)
+def get_hourly(cells: list[Cell], max_age_s: int | None = None) -> dict[Cell, Hourly]:
+    """Forecast for every cell, from the configured provider (no copy older than `max_age_s`)."""
+    return weather_provider().get_hourly(cells, max_age_s)
 
 
 # WMO weather interpretation codes (used by Open-Meteo and most forecast APIs).

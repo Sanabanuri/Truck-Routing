@@ -24,6 +24,16 @@ MAX_PASS = timedelta(hours=12)
 ALL_DAYS = "1111111"  # Monday to Sunday
 
 
+def in_window(when: datetime, tz: str, start: time, end: time, days: str = ALL_DAYS) -> bool:
+    """Whether `when` falls in a daily local-time window that starts on the given weekdays."""
+    local = when.astimezone(ZoneInfo(tz))
+    t, day = local.time(), local.weekday()
+    if start < end:
+        return days[day] == "1" and start <= t < end
+    # Past midnight: the evening part starts today, the early part started yesterday.
+    return (days[day] == "1" and t >= start) or (days[(day - 1) % 7] == "1" and t < end)
+
+
 @dataclass(frozen=True)
 class TimeWindow:
     id: str
@@ -42,12 +52,7 @@ class TimeWindow:
         return gross_t >= self.min_weight_t
 
     def in_force(self, when: datetime) -> bool:
-        local = when.astimezone(ZoneInfo(self.tz))
-        t, day = local.time(), local.weekday()
-        if self.start < self.end:
-            return self.days[day] == "1" and self.start <= t < self.end
-        # Past midnight: the evening part starts today, the early part started yesterday.
-        return (self.days[day] == "1" and t >= self.start) or (self.days[(day - 1) % 7] == "1" and t < self.end)
+        return in_window(when, self.tz, self.start, self.end, self.days)
 
     def first_in_force(self, enter: datetime, leave: datetime) -> datetime | None:
         """The first moment between entering and leaving the city that the window is in force."""

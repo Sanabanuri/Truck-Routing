@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
-from routing import calibration, closures, planner, regions, time_windows
+from routing import borders, calibration, closures, planner, regions, time_windows
 from routing.risk import Risk
 from routing.serializers import MAX_DAYS_AHEAD
 
@@ -85,6 +85,7 @@ def summarize(plan: dict, now: datetime | None = None) -> dict:
             "truck_aware": route["truck_aware"],
             "closures": route["summary"].get("closures", []),
             "time_windows": route["summary"].get("time_windows", []),
+            "borders": route["summary"].get("borders", []),
         }
     out["best_departure"] = (
         {"departure": best["departure"], "improves_on_now": best["improves_on_now"]} if best else None
@@ -106,7 +107,7 @@ def _check_window(trip: Trip) -> None:
         )
 
 
-def request_for(trip: Trip) -> planner.TripRequest:
+def request_for(trip: Trip, weather_max_age_s: int | None = None) -> planner.TripRequest:
     origin = (trip.origin_lon, trip.origin_lat)
     return planner.TripRequest(
         origin=origin,
@@ -118,15 +119,17 @@ def request_for(trip: Trip) -> planner.TripRequest:
         rest_stops=trip.rest_stops,
         closures=closures.for_trip(origin, (trip.destination_lon, trip.destination_lat), trip.departure),
         time_windows=time_windows.for_trip(origin, (trip.destination_lon, trip.destination_lat)),
+        borders=borders.for_trip(origin, (trip.destination_lon, trip.destination_lat)),
+        weather_max_age_s=weather_max_age_s,
     )
 
 
-def plan_trip(trip: Trip) -> dict:
+def plan_trip(trip: Trip, *, weather_max_age_s: int | None = None) -> dict:
     """Run the planner for a saved trip, store its summary and raise any alert. Raises ProviderError."""
     if trip.status not in {Trip.Status.PLANNED, Trip.Status.IN_PROGRESS}:
         raise ValidationError({"detail": "Only planned trips and trips on the road can be planned."})
     _check_window(trip)
-    result = planner.plan(request_for(trip))
+    result = planner.plan(request_for(trip, weather_max_age_s))
     previous = trip.summary
     trip.summary = summarize(result)
     trip.planned_at = timezone.now()

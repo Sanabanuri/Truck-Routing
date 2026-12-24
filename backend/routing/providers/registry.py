@@ -10,16 +10,18 @@ from __future__ import annotations
 from django.conf import settings
 
 from . import ProviderError
-from .base import GeocodingProvider, RoutingProvider, WeatherProvider
+from .base import GeocodingProvider, RoutingProvider, StopsProvider, WeatherProvider
 from .open_meteo import OpenMeteoWeather
 from .osrm import OsrmRouter
+from .overpass import OverpassStops
 from .photon import PhotonGeocoder
-from .stub import StubRouter, StubWeather
+from .stub import StubRouter, StubStops, StubWeather
 from .valhalla import ValhallaRouter
 
 ROUTING: dict[str, type[RoutingProvider]] = {cls.name: cls for cls in (ValhallaRouter, OsrmRouter, StubRouter)}
 WEATHER: dict[str, type[WeatherProvider]] = {cls.name: cls for cls in (OpenMeteoWeather, StubWeather)}
 GEOCODING: dict[str, type[GeocodingProvider]] = {cls.name: cls for cls in (PhotonGeocoder,)}
+STOPS: dict[str, type[StopsProvider]] = {cls.name: cls for cls in (OverpassStops, StubStops)}
 
 
 def routing_providers() -> list[RoutingProvider]:
@@ -48,4 +50,12 @@ def geocoding_provider() -> GeocodingProvider:
     provider = cls() if cls else None
     if provider is None or not provider.is_configured():
         raise ProviderError("Place search is not configured.", 503)
+    return provider
+
+
+def stops_provider() -> StopsProvider:
+    cls = STOPS.get(settings.STOPS_PROVIDER)
+    provider = cls() if cls else None
+    if provider is None or not provider.is_configured():
+        raise ProviderError("Stops along the route are not configured.", 503)
     return provider

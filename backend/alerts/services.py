@@ -19,7 +19,15 @@ from .models import Alert, Notification
 
 log = logging.getLogger(__name__)
 
+# Trips on the road or leaving within NEAR are re-checked every NEAR_EVERY with weather no older than
+# FRESH_WEATHER_S, so a change in their forecast reaches people within 15 minutes (beat every 5 min:
+# at most one 10-minute interval plus one stale fetch; see ADR-0004). Trips further out are re-checked
+# hourly: a forecast two days ahead isn't acted on within minutes, and the free weather tier is shared.
 RECHECK_EVERY = timedelta(hours=1)
+NEAR = timedelta(hours=12)
+NEAR_EVERY = timedelta(minutes=10)
+FRESH_WEATHER_S = 4 * 60
+BEAT = timedelta(minutes=5)
 # Planned trips are watched from two days out: beyond that a forecast shifts too much to act on.
 WATCH_AHEAD = timedelta(hours=48)
 # A level that flips back and forth between checks alerts once, not every hour.
@@ -113,6 +121,18 @@ def due_trips(now=None) -> QuerySet[Trip]:
     now = now or timezone.now()
     upcoming = Q(status=Trip.Status.PLANNED, departure__gte=now - timedelta(hours=1), departure__lte=now + WATCH_AHEAD)
     on_road = Q(status=Trip.Status.IN_PROGRESS, departure__gte=now - ON_ROAD_LOOKBACK)
-    # A few minutes' slack so an hourly beat never skips a trip checked just under an hour ago.
-    stale = Q(planned_at__isnull=True) | Q(planned_at__lt=now - RECHECK_EVERY + timedelta(minutes=5))
+    near = Q(status=Trip.Status.IN_PROGRESS) | Q(departure__lte=now + NEAR)
+    # A minute's slack so a beat that runs a little early never skips a trip by one whole interval.
+    slack = timedelta(minutes=1)
+    stale = (
+        Q(planned_at__isnull=True)
+        | (near & Q(planned_at__lt=now - NEAR_EVERY + slack))
+        | Q(planned_at__lt=now - RECHECK_EVERY + slack)
+    )
     return Trip.objects.filter(upcoming | on_road).filter(stale).order_by("departure")
+
+
+def recheck_interval(trip: Trip, now=None) -> timedelta:
+    now = now or timezone.now()
+    near = trip.status == Trip.Status.IN_PROGRESS or trip.departure <= now + NEAR
+    return NEAR_EVERY if near else RECHECK_EVERY

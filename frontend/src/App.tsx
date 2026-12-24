@@ -12,6 +12,8 @@ import { LanguageSwitcher } from "./components/LanguageSwitcher";
 import { AccountMenu, Brand, ThemeButton } from "./components/Chrome";
 import { MapView } from "./components/MapView";
 import { RiskRules } from "./components/RiskRules";
+import { StopsSummary } from "./components/RouteStops";
+import { type RouteStopsState, useRouteStops } from "./lib/stops";
 import { RouteCard } from "./components/RouteCard";
 import { TripForm } from "./components/TripForm";
 import { api } from "./lib/api";
@@ -55,6 +57,7 @@ interface PanelProps {
   error: string | null;
   editing: boolean;
   selectedId: string | null;
+  routeStops: RouteStopsState;
   activeCheckpoint: number | null;
   onSubmit: (r: PlanRequest, vehicleId: string | null) => void;
   /** The signed-in organization's active vehicles (null when signed out or none visible). */
@@ -253,6 +256,7 @@ const Panel = memo(function Panel(p: PanelProps) {
               ))}
             </div>
 
+            {selected && <StopsSummary stops={p.routeStops} />}
             {selected && (
               <div className="mt-5">
                 <div className="flex items-baseline justify-between gap-2 border-b border-line pb-2">
@@ -280,7 +284,8 @@ const Panel = memo(function Panel(p: PanelProps) {
         )}
 
         <RiskRules profile={plan?.region} fallback={lastRequest?.region} />
-        <footer className="mt-4 text-[11px] text-muted">{t("footer.credits")}</footer>
+        <p className="mt-4 text-[11.5px] leading-relaxed text-ink-2">{t("advisory.planner")}</p>
+        <footer className="mt-2 text-[11px] text-muted">{t("footer.credits")}</footer>
       </div>
     </aside>
   );
@@ -399,6 +404,7 @@ export default function App() {
     setActiveCheckpoint(null);
   }, []);
   const selectedRoute = useMemo(() => plan?.routes.find((r) => r.id === selectedId) ?? null, [plan, selectedId]);
+  const routeStops = useRouteStops(selectedRoute);
   const bottomInset = narrow ? 90 : 110;
 
   return (
@@ -411,6 +417,7 @@ export default function App() {
         error={error}
         editing={editing}
         selectedId={selectedId}
+        routeStops={routeStops}
         activeCheckpoint={activeCheckpoint}
         onSubmit={submit}
         fleet={fleet}
@@ -436,6 +443,7 @@ export default function App() {
           <MapView
             plan={plan}
             selectedId={selectedId}
+            pois={routeStops.data?.stops ?? null}
             hoveredRouteId={hoveredRouteId}
             heatmap={heatmap}
             showHeatmap={showHeatmap}

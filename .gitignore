@@ -16,3 +16,5 @@ infra/valhalla/custom_files/*
 .ruff_cache/
 .coverage
 htmlcov/
+frontend/test-results/
+frontend/playwright-report/

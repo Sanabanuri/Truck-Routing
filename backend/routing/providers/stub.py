@@ -15,7 +15,17 @@ from datetime import UTC, datetime, timedelta
 from django.conf import settings
 
 from ..geo import Coord, haversine_km
-from .base import Cell, Hourly, RawRoute, RoutingProvider, VehicleProfile, WeatherProvider
+from .base import (
+    Cell,
+    Hourly,
+    RawRoute,
+    RoutingProvider,
+    Stop,
+    StopsFound,
+    StopsProvider,
+    VehicleProfile,
+    WeatherProvider,
+)
 
 STEP_KM = 2.0
 KMH = 60.0
@@ -71,7 +81,7 @@ class StubRouter(RoutingProvider):
 class StubWeather(WeatherProvider):
     name = "stub"
 
-    def get_hourly(self, cells: list[Cell]) -> dict[Cell, Hourly]:
+    def get_hourly(self, cells: list[Cell], max_age_s: int | None = None) -> dict[Cell, Hourly]:
         _pause()
         start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
         out = {}
@@ -91,3 +101,21 @@ class StubWeather(WeatherProvider):
                 tz="UTC",
             )
         return out
+
+
+class StubStops(StopsProvider):
+    """A fuel station every ~60 km and a rest area every ~200 km, on the line itself."""
+
+    name = "stub"
+
+    def near_line(self, line: list[Coord], radius_m: int) -> StopsFound:
+        _pause()
+        out, run = [], 0.0
+        for a, b in zip(line, line[1:]):
+            run += haversine_km(a, b)
+            if run >= 60:
+                out.append(Stop(kind="fuel", name="Stub fuel", lat=b[1], lon=b[0], truck_ok=True))
+                if len(out) % 3 == 0:
+                    out.append(Stop(kind="rest_area", name="Stub rest area", lat=b[1], lon=b[0]))
+                run = 0.0
+        return StopsFound(out)

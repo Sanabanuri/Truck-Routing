@@ -248,11 +248,18 @@ class Monitoring(Base):
         far = make_trip(self.org, self.vehicle, departure=now + timedelta(days=3))
         on_road = make_trip(self.org, self.vehicle, departure=now - timedelta(hours=5), status="in_progress")
         old_road = make_trip(self.org, self.vehicle, departure=now - timedelta(days=2), status="in_progress")
-        fresh = make_trip(self.org, self.vehicle, planned_at=now - timedelta(minutes=10))
+        fresh = make_trip(self.org, self.vehicle, planned_at=now - timedelta(minutes=5))
         done = make_trip(self.org, self.vehicle, status="completed")
+        near_stale = make_trip(self.org, self.vehicle, planned_at=now - timedelta(minutes=12))
+        later = make_trip(
+            self.org, self.vehicle, departure=now + timedelta(hours=30), planned_at=now - timedelta(minutes=30)
+        )
+        later_stale = make_trip(
+            self.org, self.vehicle, departure=now + timedelta(hours=30), planned_at=now - timedelta(minutes=70)
+        )
         due = set(services.due_trips(now).values_list("pk", flat=True))
-        self.assertEqual(due, {soon.pk, on_road.pk})
-        self.assertTrue({far.pk, old_road.pk, fresh.pk, done.pk}.isdisjoint(due))
+        self.assertEqual(due, {soon.pk, on_road.pk, near_stale.pk, later_stale.pk})
+        self.assertTrue({far.pk, old_road.pk, fresh.pk, done.pk, later.pk}.isdisjoint(due))
 
     def test_on_road_trips_replan_from_their_real_departure(self):
         trip = make_trip(self.org, self.vehicle, departure=timezone.now() - timedelta(hours=5), status="in_progress")

@@ -163,6 +163,24 @@ class LoadRule:
 # model gives no visibility figure.
 FOG_CODES = frozenset({45, 48})
 
+# Radiation fog: near-saturated air (temperature within 1 °C of the dew point), light wind and
+# no rain. Models often keep their visibility at its clear-sky ceiling on such nights (the
+# replay of the 24 Dec 2024 M-2 closure showed 24 km), so these conditions count as at least
+# Moderate visibility risk unless the model itself reports fog under 1 km.
+FOG_SPREAD_C = 1.0
+FOG_MAX_WIND_KMH = 10.0
+
+
+def fog_likely(wx: Mapping) -> bool:
+    temp, dew = wx.get("temp_c"), wx.get("dew_point_c")
+    if temp is None or dew is None:
+        return False
+    return (
+        temp - dew <= FOG_SPREAD_C
+        and (wx.get("wind_kmh") or 0.0) <= FOG_MAX_WIND_KMH
+        and not (wx.get("rain_mm_hr") or 0.0) > 0
+    )
+
 
 @dataclass(frozen=True)
 class Assessment:
@@ -188,8 +206,8 @@ def _wind_base(wx: Mapping, profile: RiskProfile) -> Risk:
 
 def _factor_levels(wx: Mapping, profile: RiskProfile) -> dict[str, Risk]:
     visibility = profile.visibility.level(wx.get("visibility_m"))
-    if wx.get("visibility_m") is None and wx.get("code") in FOG_CODES:
-        visibility = Risk.MODERATE
+    if (wx.get("visibility_m") is None and wx.get("code") in FOG_CODES) or fog_likely(wx):
+        visibility = max(visibility, Risk.MODERATE)
     return {
         "wind": _wind_base(wx, profile),
         "rain": profile.rain.level(wx.get("rain_mm_hr")),

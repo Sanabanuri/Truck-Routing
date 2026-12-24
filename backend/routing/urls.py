@@ -9,4 +9,5 @@ urlpatterns = [
     path("plan", views.plan_view),
     path("heatmap", views.heatmap_view),
     path("closures", views.closures_view),
+    path("stops", views.stops_view),
 ]

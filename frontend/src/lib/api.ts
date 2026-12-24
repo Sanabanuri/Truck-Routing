@@ -1,5 +1,5 @@
 import i18n from "../i18n";
-import type { Heatmap, LngLat, MapClosure, Place, Plan, PlanRequest, RegionCode, RegionProfile } from "../types";
+import type { Heatmap, LngLat, MapClosure, Place, Plan, PlanRequest, RegionCode, RegionProfile, RouteStops } from "../types";
 
 const BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -124,6 +124,8 @@ export const api = {
       signal,
     }),
   /** Road closures in force now or in the next two days, for the maps. */
+  stops: (line: LngLat[], signal?: AbortSignal) =>
+    request<RouteStops>("stops", { method: "POST", body: json({ line }), signal }),
   closures: (signal?: AbortSignal) => request<{ results: MapClosure[] }>("closures", { signal }).then((r) => r.results),
   regions: (signal?: AbortSignal) =>
     request<{ default: RegionCode; profiles: RegionProfile[] }>("regions", { signal }),

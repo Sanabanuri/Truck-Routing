@@ -1,7 +1,8 @@
-"""Background work: the hourly weather re-check of trips and sending alerts out.
+"""Background work: the weather re-check of trips and sending alerts out.
 
-Celery beat runs `alerts.recheck_due_trips` every hour (see CELERY_BEAT_SCHEDULE).
-Without a worker, `manage.py recheck_trips` does the same from cron.
+Celery beat runs `alerts.recheck_due_trips` every 5 minutes (see CELERY_BEAT_SCHEDULE); it queues only
+the trips that are due: every 10 minutes near departure or on the road, hourly further out.
+Without a worker, `manage.py recheck_trips` does the same from cron (run it every 5 minutes).
 """
 
 from __future__ import annotations
@@ -31,11 +32,11 @@ from routing.risk import Risk
 
 from . import push, texts, whatsapp
 from .models import Alert, AlertPreference, Delivery, PushSubscription
-from .services import RECHECK_EVERY, due_trips
+from .services import FRESH_WEATHER_S, due_trips, recheck_interval
 
 log = logging.getLogger(__name__)
 
-MAX_PER_RUN = 500  # one beat never queues more than this; the rest wait an hour
+MAX_PER_RUN = 500  # one beat never queues more than this; the rest wait for the next beat
 LOCK_S = 10 * 60
 MAX_SEND_ATTEMPTS = 4
 
@@ -125,13 +126,13 @@ def recheck_trip(trip_id: str) -> bool:
             .first()
         )
         now = timezone.now()
-        if trip is None or (trip.planned_at and trip.planned_at > now - RECHECK_EVERY / 2):
+        if trip is None or (trip.planned_at and trip.planned_at > now - recheck_interval(trip, now) / 2):
             return False
         arrival = ((trip.summary or {}).get("route") or {}).get("arrival")
         if trip.status == Trip.Status.IN_PROGRESS and arrival and (at := parse_datetime(arrival)) and at < now:
             return False  # should have arrived: nothing ahead to watch
         try:
-            plan_trip(trip)
+            plan_trip(trip, weather_max_age_s=FRESH_WEATHER_S)
         except ValidationError:  # left the forecast window since it was queued
             return False
         billing.count(trip.organization, "rechecks")  # metered for cost, never limited: it's safety

@@ -134,6 +134,7 @@ export const en = {
   reasons: {
     beyond: "Beyond forecast range",
     lightVehicle: "(light vehicle)",
+    fog: "Fog likely (air near saturation, light wind)",
   },
   checkpoints: {
     heading: "{{name}} checkpoints",

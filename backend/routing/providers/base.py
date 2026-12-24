@@ -90,6 +90,12 @@ class Hourly:
     code: list[int]  # WMO weather code
     dust_ugm3: list[float | None] | None = None
     tz: str = "UTC"  # IANA time zone of the cell
+    # Dew point, °C: with temperature and wind it tells of radiation fog where a model's own
+    # visibility misses it (Punjab winter fog). None when the provider has no dew point.
+    dew_point_c: list[float | None] | None = None
+    # The same hours from a second, independent weather model, when the provider has one. Comparing
+    # the two gives the forecast's confidence: where they disagree, the forecast is less certain.
+    second: Hourly | None = None
 
     def index_at(self, when: datetime) -> int | None:
         """Nearest forecast hour to `when`, or None if outside the forecast."""
@@ -113,6 +119,7 @@ class Hourly:
             "snow_cm_hr": _num(self.snow_cm[i]),
             "temp_c": _opt(self.temp_c, i),
             "visibility_m": _opt(self.visibility_m, i),
+            "dew_point_c": _opt(self.dew_point_c, i),
             "dust_ugm3": _opt(self.dust_ugm3, i),
             "flood_mm_6h": round(sum(_num(v) for v in window), 1),
             "code": int(self.code[i] or 0),
@@ -152,11 +159,43 @@ class RoutingProvider(Provider):
 
 class WeatherProvider(Provider):
     @abstractmethod
-    def get_hourly(self, cells: list[Cell]) -> dict[Cell, Hourly]:
-        """Hourly forecast for each cell, covering at least the next 7 days."""
+    def get_hourly(self, cells: list[Cell], max_age_s: int | None = None) -> dict[Cell, Hourly]:
+        """Hourly forecast for each cell, covering at least the next 7 days.
+
+        `max_age_s` refuses a cached copy older than that: trip monitoring asks for fresh weather so
+        a change reaches people within minutes, not a cache lifetime later.
+        """
 
 
 class GeocodingProvider(Provider):
     @abstractmethod
     def search(self, query: str, limit: int = 6) -> list[dict]:
         """Places matching `query`: [{"name", "region", "lat", "lon"}]."""
+
+
+# --- Places along a route ------------------------------------------------------
+
+STOP_KINDS = ("fuel", "rest_area", "weighbridge")
+
+
+@dataclass(frozen=True)
+class Stop:
+    """A place a truck may stop at, from OpenStreetMap."""
+
+    kind: str  # one of STOP_KINDS
+    name: str
+    lat: float
+    lon: float
+    truck_ok: bool | None = None  # OSM says trucks (HGV) are served; None = not tagged
+
+
+@dataclass(frozen=True)
+class StopsFound:
+    stops: list[Stop]
+    complete: bool = True  # False: the source capped its answer, so some stops are missing
+
+
+class StopsProvider(Provider):
+    @abstractmethod
+    def near_line(self, line: list[Coord], radius_m: int) -> StopsFound:
+        """Fuel stations, rest areas and weighbridges within `radius_m` of the line."""

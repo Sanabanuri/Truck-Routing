@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from . import calibration, regions
-from .models import RegionCalibration, RoadClosure, TruckTimeWindow
+from .models import BorderCrossing, RegionCalibration, RoadClosure, TruckTimeWindow
 
 
 @admin.register(RoadClosure)
@@ -139,4 +139,18 @@ class TruckTimeWindowAdmin(admin.ModelAdmin):
         (None, {"fields": ["name", "note", "source", "is_active"]}),
         ("Where", {"fields": [("lat", "lon", "radius_km")]}),
         ("When", {"fields": [("starts", "ends", "timezone"), "days", "min_weight_t"]}),
+    ]
+
+
+@admin.register(BorderCrossing)
+class BorderCrossingAdmin(admin.ModelAdmin):
+    """Border crossings and the wait trucks can expect. Say where each estimate comes from in Source."""
+
+    list_display = ["name", "usual_wait_min", "busy_wait_min", "busy_starts", "busy_ends", "is_active", "updated_at"]
+    list_filter = ["is_active"]
+    search_fields = ["name", "note", "source"]
+    fieldsets = [
+        (None, {"fields": ["name", "note", "source", "is_active"]}),
+        ("Where", {"fields": [("lat", "lon", "radius_km"), "timezone"]}),
+        ("Wait", {"fields": ["usual_wait_min", ("busy_wait_min", "busy_starts", "busy_ends"), "busy_days"]}),
     ]

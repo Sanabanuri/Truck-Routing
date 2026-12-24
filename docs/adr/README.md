@@ -14,5 +14,6 @@ a later decision supersedes an earlier one with a new record.
 | [0006](0006-plans-and-billing.md) | Plans, usage limits and billing behind a gateway interface | Accepted |
 | [0007](0007-push-calibration-staging.md) | Browser push, staff risk calibration and a staging environment | Accepted |
 | [0008](0008-should-features.md) | Morning digest, driver reports, truck bans, PDF, API and webhooks, help | Accepted |
+| [0009](0009-plan-completion.md) | Stops, border waits, forecast confidence, fog, replay and the 15-minute alert gate | Accepted |
 
 New record: copy the structure of 0001 and use the next number.

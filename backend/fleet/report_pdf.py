@@ -77,6 +77,9 @@ def render(org: Organization, trips: QuerySet[Trip], summary: dict, tz: ZoneInfo
         canvas.setFont("Helvetica", 7.5)
         canvas.setFillColor(MUTED)
         canvas.drawString(14 * mm, 8 * mm, _text(f"{org.name} · Lanecast trip report · {start} to {end}"))
+        canvas.drawString(
+            14 * mm, 4.5 * mm, "Advisory only: risk levels come from weather forecasts, which can be wrong."
+        )
         canvas.drawRightString(landscape(A4)[0] - 14 * mm, 8 * mm, f"Page {doc_.page}")
         canvas.restoreState()
 

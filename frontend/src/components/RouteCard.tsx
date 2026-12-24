@@ -58,6 +58,7 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
   const stops = route.stops.length;
   const closures = route.summary.closures ?? [];
   const bans = route.summary.time_windows ?? [];
+  const crossings = route.summary.borders ?? [];
   return (
     <button
       type="button"
@@ -128,6 +129,20 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
           </svg>
           {route.truck_aware ? t("route.truckAware") : t("route.carRouting")}
         </span>
+        {route.summary.confidence && (
+          <span
+            title={t("confidence.hint")}
+            className={`rounded-full px-2 py-px text-[11px] font-medium ${
+              route.summary.confidence === "high"
+                ? "border border-line-2 text-ink-2"
+                : route.summary.confidence === "medium"
+                  ? "bg-amber-soft text-ink"
+                  : "bg-alert text-alert-ink"
+            }`}
+          >
+            {t(`confidence.route.${route.summary.confidence}`)}
+          </span>
+        )}
         {hazards.map((f) => (
           <span key={f} className="rounded-full border border-line-2 px-2 py-px text-[11px] font-medium text-ink-2 tabular-nums">
             {t(`factors.${f}`)} · {km(route.summary.hazard_km[f] ?? 0)}
@@ -168,6 +183,24 @@ export function RouteCard({ route, rank, recommended, whyNot, selected, onSelect
               {w.note && <span className="block text-[12px] text-ink-2">{w.note}</span>}
             </li>
           ))}
+        </ul>
+      )}
+      {crossings.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {crossings.map((b) => (
+            <li key={b.id} className="rounded-lg bg-sand px-2.5 py-1.5 text-[12.5px] leading-snug text-ink">
+              <strong className="font-semibold">{t("borders.title")}</strong>
+              {" · "}
+              {b.name}
+              <span className="block text-[12px] text-ink-2">
+                {t(b.busy ? "borders.waitBusy" : "borders.wait", { wait: duration(b.wait_min / 60) })}
+                {" · "}
+                {t("borders.arrive", { when: when(b.at, b.tz) })}
+              </span>
+              {b.note && <span className="block text-[12px] text-ink-2">{b.note}</span>}
+            </li>
+          ))}
+          <li className="px-0.5 text-[11.5px] text-muted">{t("borders.included")}</li>
         </ul>
       )}
       {whyNot && (

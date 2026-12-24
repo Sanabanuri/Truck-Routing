@@ -139,3 +139,25 @@ class IntensityTests(SimpleTestCase):
             with self.subTest(wx=wx, gross=gross):
                 self.assertGreaterEqual(value, level)
                 self.assertLess(value, level + 1)
+
+
+class FogFromHumidityTests(SimpleTestCase):
+    """Radiation fog read from temperature, dew point and wind when the model's visibility misses it."""
+
+    def score(self, **wx):
+        return assess(calm(visibility_m=24_140.0, **wx), 40.0, regions.PAKISTAN).factors["visibility"]
+
+    def test_saturated_still_night_is_fog(self):
+        self.assertEqual(self.score(temp_c=6.3, dew_point_c=6.1, wind_kmh=5.0), Risk.MODERATE)
+
+    def test_not_saturated_or_windy_or_raining(self):
+        self.assertEqual(self.score(temp_c=14.3, dew_point_c=10.5, wind_kmh=5.0), Risk.LOW)
+        self.assertEqual(self.score(temp_c=6.3, dew_point_c=6.1, wind_kmh=18.0), Risk.LOW)
+        self.assertEqual(self.score(temp_c=6.3, dew_point_c=6.1, wind_kmh=5.0, rain_mm_hr=0.4), Risk.LOW)
+
+    def test_no_dew_point_no_guess(self):
+        self.assertEqual(self.score(temp_c=6.3, wind_kmh=5.0), Risk.LOW)
+
+    def test_model_fog_figure_still_wins(self):
+        wx = calm(visibility_m=150.0, temp_c=6.3, dew_point_c=6.1, wind_kmh=5.0)
+        self.assertEqual(assess(wx, 40.0, regions.PAKISTAN).factors["visibility"], Risk.SEVERE)

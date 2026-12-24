@@ -127,6 +127,10 @@ class HeatmapSerializer(serializers.Serializer):
         return _future_departure(value)
 
 
+class StopsSerializer(serializers.Serializer):
+    line = serializers.ListField(child=CoordinateField(), min_length=2, max_length=5000)
+
+
 class LocationQuerySerializer(serializers.Serializer):
     lat = serializers.FloatField(min_value=-90, max_value=90)
     lon = serializers.FloatField(min_value=-180, max_value=180)

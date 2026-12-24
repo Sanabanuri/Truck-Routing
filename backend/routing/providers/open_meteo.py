@@ -18,6 +18,7 @@ factor has the previous hours' rain.
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -35,9 +36,9 @@ PAST_DAYS = 1
 FORECAST_DAYS = 8
 DUST_FORECAST_DAYS = 7  # the air-quality API's limit
 CACHE_TTL_S = 60 * 30
-CACHE_VERSION = "v2"
+CACHE_VERSION = "v5"
 TIMEOUT_S = 25
-HOURLY_VARS = "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall,temperature_2m,visibility,weather_code"
+HOURLY_VARS = "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall,temperature_2m,dew_point_2m,visibility,weather_code"
 
 
 def _window() -> tuple[str, str]:
@@ -85,7 +86,32 @@ def _liquid(rain: list, showers: list) -> list[float]:
     return [(r or 0.0) + (s or 0.0) for r, s in zip(rain, showers)]
 
 
+def _series(h: dict, name: str, model: str | None) -> list:
+    return h[f"{name}_{model}"] if model else h[name]
+
+
+def _hourly(h: dict, tz: str, model: str | None) -> Hourly:
+    return Hourly(
+        start=datetime.fromtimestamp(int(h["time"][0]), UTC),
+        wind_kmh=_series(h, "wind_speed_10m", model),
+        gust_kmh=_series(h, "wind_gusts_10m", model),
+        rain_mm=_liquid(_series(h, "rain", model), _series(h, "showers", model)),
+        snow_cm=_series(h, "snowfall", model),
+        temp_c=_series(h, "temperature_2m", model),
+        visibility_m=_series(h, "visibility", model),
+        code=_series(h, "weather_code", model),
+        dew_point_c=h.get(f"dew_point_2m_{model}" if model else "dew_point_2m"),
+        tz=tz,
+    )
+
+
+def _covered(hourly: Hourly) -> bool:
+    """A model that doesn't cover a place answers nulls; don't compare against that."""
+    return any(v is not None for v in hourly.wind_kmh)
+
+
 def _fetch_weather(cells: list[Cell], start: str, end: str) -> dict[Cell, Hourly]:
+    second = settings.OPEN_METEO_SECOND_MODEL
     params = {
         **_coords(cells),
         "hourly": HOURLY_VARS,
@@ -97,6 +123,8 @@ def _fetch_weather(cells: list[Cell], start: str, end: str) -> dict[Cell, Hourly
         "start_date": start,
         "end_date": end,
     }
+    if second:
+        params["models"] = f"best_match,{second}"
     payload = _get(settings.OPEN_METEO_URL, params, "weather")
     if len(payload) != len(cells):
         raise ProviderError("The weather service returned the wrong number of places.")
@@ -104,17 +132,12 @@ def _fetch_weather(cells: list[Cell], start: str, end: str) -> dict[Cell, Hourly
     try:
         for cell, item in zip(cells, payload):
             h = item["hourly"]
-            out[cell] = Hourly(
-                start=datetime.fromtimestamp(int(h["time"][0]), UTC),
-                wind_kmh=h["wind_speed_10m"],
-                gust_kmh=h["wind_gusts_10m"],
-                rain_mm=_liquid(h["rain"], h["showers"]),
-                snow_cm=h["snowfall"],
-                temp_c=h["temperature_2m"],
-                visibility_m=h["visibility"],
-                code=h["weather_code"],
-                tz=str(item.get("timezone") or "UTC"),
-            )
+            tz = str(item.get("timezone") or "UTC")
+            hourly = _hourly(h, tz, "best_match" if second else None)
+            if second:
+                alt = _hourly(h, tz, second)
+                hourly.second = alt if _covered(alt) else None
+            out[cell] = hourly
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise ProviderError("The weather service sent an unexpected answer.") from exc
     return out
@@ -150,28 +173,32 @@ def _fetch_batch(cells: list[Cell], start: str, end: str) -> dict[Cell, Hourly]:
         if by_hour:
             t0 = int(hourly.start.timestamp())
             hourly.dust_ugm3 = [by_hour.get(t0 + i * 3600) for i in range(len(hourly.wind_kmh))]
+            if hourly.second is not None:
+                hourly.second.dust_ugm3 = hourly.dust_ugm3  # one dust model (CAMS) for both
     return out
 
 
-def _get_hourly(cells: list[Cell]) -> dict[Cell, Hourly]:
-    """Forecast for every cell, from cache where possible."""
+def _get_hourly(cells: list[Cell], max_age_s: int | None = None) -> dict[Cell, Hourly]:
+    """Forecast for every cell, from cache where possible (and no older than `max_age_s`)."""
     start, end = _window()
     unique = list(dict.fromkeys(cells))
     found = cache.get_many([_key(c, start) for c in unique])
+    oldest = None if max_age_s is None else time.time() - max_age_s
     result: dict[Cell, Hourly] = {}
     missing: list[Cell] = []
     for c in unique:
-        hit = found.get(_key(c, start))
-        if hit is None:
+        hit = found.get(_key(c, start))  # (fetched at, forecast)
+        if hit is None or (oldest is not None and hit[0] < oldest):
             missing.append(c)
         else:
-            result[c] = hit
+            result[c] = hit[1]
     batches = [missing[i : i + BATCH] for i in range(0, len(missing), BATCH)]
     if batches:
         with ThreadPoolExecutor(max_workers=4) as pool:
             for fetched in pool.map(lambda b: _fetch_batch(b, start, end), batches):
                 result.update(fetched)
-                cache.set_many({_key(c, start): v for c, v in fetched.items()}, CACHE_TTL_S)
+                now = time.time()
+                cache.set_many({_key(c, start): (now, v) for c, v in fetched.items()}, CACHE_TTL_S)
     return result
 
 
@@ -181,5 +208,5 @@ class OpenMeteoWeather(WeatherProvider):
     def is_configured(self) -> bool:
         return bool(settings.OPEN_METEO_URL)
 
-    def get_hourly(self, cells: list[Cell]) -> dict[Cell, Hourly]:
-        return _get_hourly(cells)
+    def get_hourly(self, cells: list[Cell], max_age_s: int | None = None) -> dict[Cell, Hourly]:
+        return _get_hourly(cells, max_age_s)

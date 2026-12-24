@@ -145,6 +145,7 @@ def _route_get(weather, dust=None):
     return mock.Mock(side_effect=get)
 
 
+@override_settings(OPEN_METEO_SECOND_MODEL="")  # one model: the plain variable names
 class OpenMeteoProviderTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
@@ -298,3 +299,38 @@ class HeatmapTests(SimpleTestCase):
         ):
             out = heatmap.build([LINE], start, 40.0, regions.PAKISTAN)
         self.assertEqual(out["points"][0]["v"][10:], [-1] * 39)
+
+
+def _two_models(second_wind=40.0, covered=True):
+    one = _forecast(wind=10.0)
+    h = one["hourly"]
+    both = {"time": h["time"]}
+    for name, values in h.items():
+        if name == "time":
+            continue
+        both[f"{name}_best_match"] = values
+        alt = [second_wind] * len(values) if name == "wind_speed_10m" else values
+        both[f"{name}_gfs_seamless"] = alt if covered else [None] * len(values)
+    return {"timezone": one["timezone"], "hourly": both}
+
+
+@override_settings(OPEN_METEO_SECOND_MODEL="gfs_seamless")
+class OpenMeteoTwoModels(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_second_model_rides_along(self):
+        get = _route_get(_resp(200, _two_models()), _dust(value=300))
+        with mock.patch.object(open_meteo.http, "get", get):
+            h = open_meteo.OpenMeteoWeather().get_hourly([(31.5, 74.3)])[(31.5, 74.3)]
+        self.assertEqual(get.call_args_list[0].kwargs["params"]["models"], "best_match,gfs_seamless")
+        self.assertEqual(h.wind_kmh, [10.0] * 3)
+        self.assertEqual(h.second.wind_kmh, [40.0] * 3)
+        self.assertEqual(h.second.dust_ugm3, h.dust_ugm3)
+        self.assertEqual(h.second.tz, "Asia/Karachi")
+
+    def test_a_model_that_does_not_cover_the_place_is_dropped(self):
+        get = _route_get(_resp(200, _two_models(covered=False)), _dust())
+        with mock.patch.object(open_meteo.http, "get", get):
+            h = open_meteo.OpenMeteoWeather().get_hourly([(31.5, 74.3)])[(31.5, 74.3)]
+        self.assertIsNone(h.second)

@@ -8,9 +8,10 @@ re-timed cheaply for every departure the planner considers.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
-from . import eta
+from . import confidence, eta
+from .borders import Crossing
 from .closures import Closure
 from .eta import RestPolicy
 from .geo import METERS_PER_KM, Coord, inside, interpolate, nearest_on_line, simplify
@@ -42,6 +43,8 @@ class TripRequest:
     rest_stops: bool = True
     closures: tuple[Closure, ...] = ()  # in force around the trip; see closures.active_near
     time_windows: tuple[TimeWindow, ...] = ()  # city truck bans around the trip; see time_windows.for_trip
+    borders: tuple[Crossing, ...] = ()  # border crossings around the trip; see borders.for_trip
+    weather_max_age_s: int | None = None  # monitoring re-checks want fresh weather, not a cached copy
 
     @property
     def gross_t(self) -> float:
@@ -115,6 +118,14 @@ class _Route:
             if w.applies_to(req.gross_t) and (span := inside(raw.coords, self.cum_km, (w.lon, w.lat), w.radius_km)):
                 self.window_hits.append((w, *span))
         self.window_hits.sort(key=lambda hit: hit[1])
+        # Border crossings on this route, with the driving time to each; the wait depends on the hour.
+        self.border_hits: list[tuple[Crossing, float]] = []
+        for b in req.borders:
+            dist, km = nearest_on_line((b.lon, b.lat), raw.coords, self.cum_km)
+            if dist <= b.radius_km:
+                self.border_hits.append((b, km))
+        self.border_hits.sort(key=lambda hit: hit[1])
+        self._waits: dict[datetime, list[tuple[float, float]]] = {}
         kms = _checkpoint_kms(self.total_km, req.interval_km)
         self.points = []
         for km, owns in zip(kms, _owned_ranges(kms)):
@@ -130,8 +141,29 @@ class _Route:
     def point(self, km: float) -> Coord:
         return (interpolate(self.cum_km, self.lons, km), interpolate(self.cum_km, self.lats, km))
 
-    def clock(self, departure: datetime, drive_s: float) -> datetime:
+    def _base(self, departure: datetime, drive_s: float) -> datetime:
         return departure + timedelta(seconds=eta.elapsed_s(drive_s, self.policy))
+
+    def border_waits(self, departure: datetime) -> list[tuple[float, float]]:
+        """(driving seconds to the crossing, wait in seconds) per crossing, for this departure."""
+        if not self.border_hits:
+            return []
+        if (hit := self._waits.get(departure)) is not None:
+            return hit
+        out, waited = [], 0.0
+        for crossing, km in self.border_hits:
+            at_s = self.drive_s_at(km)
+            arrive = self._base(departure, at_s) + timedelta(seconds=waited)
+            wait = crossing.wait_min(arrive) * 60.0
+            out.append((at_s, wait))
+            waited += wait
+        self._waits[departure] = out
+        return out
+
+    def clock(self, departure: datetime, drive_s: float) -> datetime:
+        """Wall-clock time after `drive_s` of driving: rest breaks, plus border waits already behind the truck."""
+        waited = sum(w for at_s, w in self.border_waits(departure) if at_s < drive_s)
+        return self._base(departure, drive_s) + timedelta(seconds=waited)
 
     def slice(self, a: float, b: float) -> list[Coord]:
         coords = [self.point(a)]
@@ -199,6 +231,8 @@ class _Conditions:
         self.forecasts = forecasts
         self.req = req
         self._memo: dict[tuple[weather.Cell, int], tuple[dict, Assessment]] = {}
+        self._second: dict[tuple[weather.Cell, int], Risk | None] = {}
+        self.now = datetime.now(UTC)
 
     def tz(self, cell: weather.Cell) -> str:
         hourly = self.forecasts.get(cell)
@@ -217,6 +251,18 @@ class _Conditions:
             self._memo[(cell, i)] = hit
         return hit
 
+    def confidence(self, cell: weather.Cell, when: datetime, main: Risk) -> str | None:
+        """How sure the forecast at this cell and hour is (see confidence.py); None without a second model."""
+        hourly = self.forecasts.get(cell)
+        second = hourly.second if hourly is not None else None
+        i = second.index_at(when) if second is not None else None
+        if i is None:
+            return None
+        if (cell, i) not in self._second:
+            self._second[(cell, i)] = assess(second.reading(i), self.req.gross_t, self.req.profile).level
+        lead_h = max(0.0, (when - self.now).total_seconds() / 3600)
+        return confidence.at_checkpoint(main, self._second[(cell, i)], lead_h)
+
 
 def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) -> tuple[list[dict], dict]:
     """Route summary for one departure, plus per-checkpoint detail when `detail` is set."""
@@ -225,6 +271,7 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
     unknown_km = 0.0
     weighted = 0.0
     max_level: int | None = None
+    sure_km = {name: 0.0 for name in confidence.LEVELS}
     checkpoints = []
     for i, pt in enumerate(route.points):
         when = route.clock(departure, pt.drive_s)
@@ -239,8 +286,11 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
             for name, lvl in asmt.factors.items():
                 if lvl >= Risk.HIGH:
                     hazard_km[name] += length
+            sure = cond.confidence(pt.cell, when, asmt.level)
+            if sure is not None:
+                sure_km[sure] += length
         else:
-            wx, asmt = None, None
+            wx, asmt, sure = None, None, None
             unknown_km += length
         if detail:
             checkpoints.append(
@@ -254,6 +304,7 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
                     "hours_from_departure": round((when - departure).total_seconds() / 3600, 2),
                     "weather": wx,
                     "risk": asmt.as_dict() if asmt is not None else None,
+                    "confidence": sure,
                     "owns": [round(pt.owns[0], 2), round(pt.owns[1], 2)],
                 }
             )
@@ -268,6 +319,11 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
         enter = route.clock(departure, route.drive_s_at(enter_km))
         if (at := w.first_in_force(enter, route.clock(departure, route.drive_s_at(leave_km)))) is not None:
             windows.append(w.public(enter_km, at))
+    borders = []
+    waited = 0.0
+    for (crossing, km), (at_s, wait_s) in zip(route.border_hits, route.border_waits(departure)):
+        borders.append(crossing.public(km, route._base(departure, at_s) + timedelta(seconds=waited)))
+        waited += wait_s
     summary = {
         "km_by_level": {k: round(v, 1) for k, v in by_level.items()},
         "hazard_km": {k: round(v, 1) for k, v in hazard_km.items() if v > 0},
@@ -278,6 +334,9 @@ def _score(route: _Route, cond: _Conditions, departure: datetime, detail: bool) 
         "closures": closures,
         "closed": any(c["kind"] == "closed" for c in closures),
         "time_windows": windows,
+        "borders": borders,
+        "border_wait_min": round(waited / 60),
+        "confidence": confidence.for_route(sure_km),
     }
     return checkpoints, summary
 
@@ -401,7 +460,7 @@ def plan(req: TripRequest) -> dict:
     routes = [_Route(raw, req) for raw in raws]
 
     # One forecast lookup for every checkpoint on every route.
-    cond = _Conditions(weather.get_hourly([pt.cell for r in routes for pt in r.points]), req)
+    cond = _Conditions(weather.get_hourly([pt.cell for r in routes for pt in r.points], req.weather_max_age_s), req)
 
     full = [_full(i, r, cond) for i, r in enumerate(routes)]
     options, best_departure = departures(routes, cond)

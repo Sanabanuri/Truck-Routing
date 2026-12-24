@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.core.checks import Error, Warning, register
 
-from .providers.registry import GEOCODING, ROUTING, WEATHER
+from .providers.registry import GEOCODING, ROUTING, STOPS, WEATHER
 
 PUBLIC_OPEN_METEO = "https://api.open-meteo.com/"
 
@@ -40,6 +40,14 @@ def provider_settings(app_configs, **kwargs):
                 id="routing.E004",
             )
         )
+    if settings.STOPS_PROVIDER not in STOPS:
+        problems.append(
+            Error(
+                f"Unknown STOPS_PROVIDER: {settings.STOPS_PROVIDER!r}",
+                hint=f"Known providers: {', '.join(STOPS)}",
+                id="routing.E006",
+            )
+        )
     if settings.APP_ENV not in settings.APP_ENVS:
         # A typo ("prod", "Production") would quietly switch off the rules that only production applies.
         problems.append(
@@ -49,7 +57,7 @@ def provider_settings(app_configs, **kwargs):
                 id="lanecast.E001",
             )
         )
-    stubbed = "stub" in settings.ROUTING_PROVIDERS or settings.WEATHER_PROVIDER == "stub"
+    stubbed = "stub" in (*settings.ROUTING_PROVIDERS, settings.WEATHER_PROVIDER, settings.STOPS_PROVIDER)
     if stubbed and not settings.DEBUG and settings.APP_ENV not in {"test", "loadtest"}:
         problems.append(
             Error(

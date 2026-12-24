@@ -1,4 +1,4 @@
-import type { RouteClosure, RouteTimeWindow } from "./lib/fleet";
+import type { RouteBorder, RouteClosure, RouteTimeWindow } from "./lib/fleet";
 export type LngLat = [number, number];
 
 export interface Place {
@@ -45,7 +45,11 @@ export interface Checkpoint {
   hours_from_departure: number;
   weather: Weather | null;
   risk: CheckpointRisk | null;
+  /** How sure the forecast is here (two weather models compared); null when there is no second model. */
+  confidence?: Confidence | null;
 }
+
+export type Confidence = "high" | "medium" | "low";
 
 export interface Stop {
   kind: "break" | "rest";
@@ -71,6 +75,10 @@ export interface RouteSummary {
   closed?: boolean;
   /** City truck bans in force while the truck is inside the city. */
   time_windows?: RouteTimeWindow[];
+  /** Border crossings, with the wait expected at the hour the truck arrives (already in the ETAs). */
+  borders?: RouteBorder[];
+  border_wait_min?: number;
+  confidence?: Confidence | null;
 }
 
 export interface Route {
@@ -199,6 +207,27 @@ export interface Heatmap {
 }
 
 /** A road closure in force now or soon, as GET /api/closures returns it. */
+export type RouteStopKind = "fuel" | "rest_area" | "weighbridge";
+
+export interface RouteStop {
+  kind: RouteStopKind;
+  name: string;
+  lat: number;
+  lon: number;
+  truck_ok: boolean | null;
+  km: number;
+  off_road_km: number;
+}
+
+export interface RouteStops {
+  stops: RouteStop[];
+  counts: Record<RouteStopKind, number>;
+  /** Null when the source capped its answer: missing stations would make up a gap. */
+  longest_without_fuel_km: number | null;
+  complete: boolean;
+  route_km: number;
+}
+
 export interface MapClosure {
   id: string;
   kind: "closed" | "restricted" | "incident";
